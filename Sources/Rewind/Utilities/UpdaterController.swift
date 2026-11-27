@@ -31,6 +31,12 @@ final class UpdaterController: NSObject, ObservableObject, SPUUpdaterDelegate {
 		Defaults[.betaUpdatesEnabled] ? ["beta"] : []
 	}
 
+	nonisolated func updaterWillRelaunchApplication(_: SPUUpdater) {
+		MainActor.assumeIsolated {
+			AppDelegate.skipsQuitConfirmation = true
+		}
+	}
+
 	nonisolated func updater(_: SPUUpdater, willInstallUpdate _: SUAppcastItem) {
 		if let bundleID = Bundle.main.bundleIdentifier {
 			let process = Process()
