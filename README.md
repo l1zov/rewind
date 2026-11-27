@@ -53,8 +53,6 @@ Rewind is built using Swift and Swift Package Manager.
 
 On first launch, Rewind will ask for **Screen Recording** access. Click Allow. If you accidentally denied it, turn it back on in **System Settings -> Privacy & Security -> Screen Recording**. If Screen Recording access is missing, Rewind won't keep retrying in the background; once you've granted it again, relaunch Rewind.
 
-Turning **Record Microphone** off in Settings also removes Rewind's Microphone permission from macOS (`tccutil reset Microphone`), so it isn't left granted across updates; turning it back on asks again.
-
 ## Contact
 
 Discord: https://discord.gg/4Dc9AgGC4e

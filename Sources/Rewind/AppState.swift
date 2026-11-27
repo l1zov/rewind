@@ -295,23 +295,12 @@ final class AppState: ObservableObject {
 						permissionState = PermissionManager.currentState()
 					} catch {
 						AppLog.error(.app, "Microphone access denied:", error)
-						// The user just answered the system prompt; resetting would only
-						// make it ask again straight away.
-						// (Only when the toggle is still on: otherwise the assignment is a
-						// no-op, nothing would clear the flag, and the next real "off" would
-						// skip its reset.)
-						if recordMicrophoneEnabled {
-							skipMicrophonePermissionReset = true
-							recordMicrophoneEnabled = false
-						}
+						recordMicrophoneEnabled = false
 					}
 					restartCaptureSilently()
 				}
-			} else if skipMicrophonePermissionReset {
-				skipMicrophonePermissionReset = false
-				restartCaptureSilently()
 			} else {
-				restartCaptureThenResetMicrophonePermission()
+				restartCaptureSilently()
 			}
 		}
 	}
@@ -405,7 +394,6 @@ final class AppState: ObservableObject {
 	private var screenGrantPollTask: Task<Void, Never>?
 	private var preferredResolutionID: String?
 	private var isRestoringSettings = false
-	private var skipMicrophonePermissionReset = false
 	/// Whether the last Discord presence publish succeeded (i.e. Discord is reachable).
 	private var discordPresenceConnected = false
 	private var cancellables = Set<AnyCancellable>()
@@ -821,33 +809,6 @@ final class AppState: ObservableObject {
 		silentRestartCoalescer.request { [weak self] in
 			await self?.performSilentRestart()
 		}
-	}
-
-	/// Turning the microphone off should also remove Rewind's macOS Microphone
-	/// permission. Capture is restarted without the mic first, so the permission
-	/// isn't pulled out from under a running mic stream.
-	private func restartCaptureThenResetMicrophonePermission() {
-		// If the user switched the mic back on in the meantime, capture is (or is
-		// about to be) using it: resetting the permission now would pull it out
-		// from under the stream, so re-check at the last moment.
-		let reset: @MainActor () -> Void = { [weak self] in
-			guard let self, !self.recordMicrophoneEnabled else { return }
-			Task.detached(priority: .utility) { [weak self] in
-				let stillOff = await MainActor.run { self.map { !$0.recordMicrophoneEnabled } ?? false }
-				guard stillOff else { return }
-				TCCReset.resetMicrophone()
-				await MainActor.run { [weak self] in
-					self?.permissionState = PermissionManager.currentState()
-				}
-			}
-		}
-		guard isCapturing, !isDisplayOrSystemAsleep else {
-			reset()
-			return
-		}
-		silentRestartCoalescer.request({ [weak self] in
-			await self?.performSilentRestart()
-		}, completion: reset)
 	}
 
 	private func performSilentRestart() async {
