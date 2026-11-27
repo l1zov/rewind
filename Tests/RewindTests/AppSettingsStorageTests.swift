@@ -40,7 +40,6 @@ final class AppSettingsStorageTests: XCTestCase {
 		XCTAssertEqual(settings.errorFeedbackSoundID, AppSettings.default.errorFeedbackSoundID)
 		XCTAssertEqual(settings.discordRPCEnabled, AppSettings.default.discordRPCEnabled)
 		XCTAssertEqual(settings.fileLoggingEnabled, AppSettings.default.fileLoggingEnabled)
-		XCTAssertEqual(settings.analyticsEnabled, AppSettings.default.analyticsEnabled)
 		XCTAssertEqual(settings.enabledUploadProviderIDs, AppSettings.default.enabledUploadProviderIDs)
 		XCTAssertEqual(settings.recordMicrophoneEnabled, AppSettings.default.recordMicrophoneEnabled)
 	}
@@ -72,7 +71,6 @@ final class AppSettingsStorageTests: XCTestCase {
 			shareGamePresenceEnabled: AppSettings.default.shareGamePresenceEnabled,
 			shareRobloxExperienceEnabled: AppSettings.default.shareRobloxExperienceEnabled,
 			fileLoggingEnabled: false,
-			analyticsEnabled: false,
 
 			betaUpdatesEnabled: false,
 			enabledUploadProviderIDs: [ClipUploadProvider.catboxID],
@@ -109,7 +107,6 @@ final class AppSettingsStorageTests: XCTestCase {
 		XCTAssertEqual(loaded.errorFeedbackSoundID, expected.errorFeedbackSoundID)
 		XCTAssertEqual(loaded.discordRPCEnabled, expected.discordRPCEnabled)
 		XCTAssertEqual(loaded.fileLoggingEnabled, expected.fileLoggingEnabled)
-		XCTAssertEqual(loaded.analyticsEnabled, expected.analyticsEnabled)
 		XCTAssertEqual(loaded.enabledUploadProviderIDs, expected.enabledUploadProviderIDs)
 		XCTAssertEqual(loaded.recordMicrophoneEnabled, expected.recordMicrophoneEnabled)
 		XCTAssertEqual(loaded.recordDesktopAudioEnabled, expected.recordDesktopAudioEnabled)
@@ -145,7 +142,6 @@ final class AppSettingsStorageTests: XCTestCase {
 			shareGamePresenceEnabled: AppSettings.default.shareGamePresenceEnabled,
 			shareRobloxExperienceEnabled: AppSettings.default.shareRobloxExperienceEnabled,
 			fileLoggingEnabled: false,
-			analyticsEnabled: false,
 
 			betaUpdatesEnabled: false,
 			enabledUploadProviderIDs: [],
@@ -203,7 +199,6 @@ final class AppSettingsStorageTests: XCTestCase {
 		XCTAssertEqual(loaded.errorFeedbackSoundID, AppSettings.default.errorFeedbackSoundID)
 		XCTAssertEqual(loaded.discordRPCEnabled, AppSettings.default.discordRPCEnabled)
 		XCTAssertEqual(loaded.fileLoggingEnabled, AppSettings.default.fileLoggingEnabled)
-		XCTAssertEqual(loaded.analyticsEnabled, AppSettings.default.analyticsEnabled)
 		XCTAssertEqual(loaded.recordMicrophoneEnabled, AppSettings.default.recordMicrophoneEnabled)
 	}
 
@@ -234,7 +229,6 @@ final class AppSettingsStorageTests: XCTestCase {
 			shareGamePresenceEnabled: AppSettings.default.shareGamePresenceEnabled,
 			shareRobloxExperienceEnabled: AppSettings.default.shareRobloxExperienceEnabled,
 			fileLoggingEnabled: AppSettings.default.fileLoggingEnabled,
-			analyticsEnabled: AppSettings.default.analyticsEnabled,
 
 			betaUpdatesEnabled: AppSettings.default.betaUpdatesEnabled,
 			enabledUploadProviderIDs: AppSettings.default.enabledUploadProviderIDs,
@@ -290,7 +284,6 @@ final class AppSettingsStorageTests: XCTestCase {
 			shareGamePresenceEnabled: AppSettings.default.shareGamePresenceEnabled,
 			shareRobloxExperienceEnabled: AppSettings.default.shareRobloxExperienceEnabled,
 			fileLoggingEnabled: AppSettings.default.fileLoggingEnabled,
-			analyticsEnabled: AppSettings.default.analyticsEnabled,
 
 			betaUpdatesEnabled: AppSettings.default.betaUpdatesEnabled,
 			enabledUploadProviderIDs: AppSettings.default.enabledUploadProviderIDs,

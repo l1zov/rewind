@@ -12,7 +12,7 @@ enum CaptureRetryPolicy {
 
 	/// A missing Screen Recording grant can't fix itself while the app is running
 	/// (macOS only applies a new grant after a relaunch), so retrying is pointless
-	/// and just spams the permission prompt, logs and analytics.
+	/// and just spams the permission prompt and logs.
 	static func shouldRetry(after error: Error) -> Bool {
 		if case PermissionError.screenRecordingDenied = error { return false }
 		return true

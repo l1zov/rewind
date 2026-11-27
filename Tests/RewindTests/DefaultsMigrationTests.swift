@@ -44,7 +44,6 @@ final class DefaultsMigrationTests: XCTestCase {
 			shareGamePresenceEnabled: false,
 			shareRobloxExperienceEnabled: false,
 			fileLoggingEnabled: true,
-			analyticsEnabled: false,
 			betaUpdatesEnabled: true,
 			enabledUploadProviderIDs: ["catbox"],
 			recordMicrophoneEnabled: true,
@@ -73,7 +72,6 @@ final class DefaultsMigrationTests: XCTestCase {
 		XCTAssertEqual(testDefaults.bool(forKey: "saveFeedbackEnabled"), false)
 		XCTAssertEqual(testDefaults.double(forKey: "saveFeedbackVolume"), 35)
 		XCTAssertEqual(testDefaults.bool(forKey: "fileLoggingEnabled"), true)
-		XCTAssertEqual(testDefaults.bool(forKey: "analyticsEnabled"), false)
 		XCTAssertEqual(testDefaults.bool(forKey: "betaUpdatesEnabled"), true)
 		XCTAssertEqual(testDefaults.string(forKey: "outputDirectoryPath"), "/tmp/clips")
 		XCTAssertEqual(testDefaults.double(forKey: "desktopAudioVolume"), 0.5)

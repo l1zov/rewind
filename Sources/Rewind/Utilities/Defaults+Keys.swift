@@ -14,7 +14,6 @@ extension Defaults.Keys {
 
 	// - General ---
 	static let betaUpdatesEnabled = Key<Bool>("betaUpdatesEnabled", default: false)
-	static let analyticsEnabled = Key<Bool>("analyticsEnabled", default: true)
 	static let outputDirectoryPath = Key<String?>("outputDirectoryPath", default: nil)
 
 	// - Capture ---
@@ -97,7 +96,6 @@ enum DefaultsMigration {
 		userDefaults[.shareGamePresenceEnabled] = s.shareGamePresenceEnabled
 		userDefaults[.shareRobloxExperienceEnabled] = s.shareRobloxExperienceEnabled
 		userDefaults[.fileLoggingEnabled] = s.fileLoggingEnabled
-		userDefaults[.analyticsEnabled] = s.analyticsEnabled
 		userDefaults[.betaUpdatesEnabled] = s.betaUpdatesEnabled
 		userDefaults[.enabledUploadProviderIDs] = s.enabledUploadProviderIDs
 		userDefaults[.recordMicrophoneEnabled] = s.recordMicrophoneEnabled

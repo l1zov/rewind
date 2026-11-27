@@ -66,7 +66,6 @@ private struct GeneralSettingsPane: View {
 	@ObservedObject var appState: AppState
 	@ObservedObject var updaterController: UpdaterController
 	@Default(.betaUpdatesEnabled) var betaUpdatesEnabled
-	@Default(.analyticsEnabled) var analyticsEnabled
 	@Default(.fileLoggingEnabled) var fileLoggingEnabled
 	@State private var showingResetConfirmation = false
 
@@ -90,15 +89,6 @@ private struct GeneralSettingsPane: View {
 
 				Toggle(isOn: $betaUpdatesEnabled) {
 					HelpLabel("Receive beta updates", help: "Opt in to early beta releases. Betas may be less stable. Turn off to return to stable releases on the next update.")
-				}
-			}
-
-			Section("Privacy") {
-				Toggle(isOn: $analyticsEnabled) {
-					HelpLabel(
-						"Share anonymous analytics",
-						help: "Sends anonymous app-open, recording, and replay-save events to help improve Rewind. Never includes recordings, screenshots, file paths, game names, or error details."
-					)
 				}
 			}
 

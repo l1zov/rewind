@@ -27,7 +27,6 @@ final class AppState: ObservableObject {
 				replayDuration = clamped
 				return
 			}
-			persistSettings()
 		}
 	}
 
@@ -65,7 +64,6 @@ final class AppState: ObservableObject {
 				restartCaptureSilently()
 				return
 			}
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
@@ -76,7 +74,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard selectedMicrophoneDeviceID != oldValue else { return }
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
@@ -85,7 +82,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard selectedQuality != oldValue else { return }
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
@@ -94,52 +90,31 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard selectedFrameRate != oldValue else { return }
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
 
-	@Published var selectedContainer: CaptureContainer = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard selectedContainer != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var selectedContainer: CaptureContainer = .default
 
 	@Published var selectedAudioCodec: CaptureAudioCodec = .default {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard selectedAudioCodec != oldValue else { return }
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
 
 	/// Mix level (0...1) of desktop audio in saved clips. Applied when a clip is
 	/// saved, so changing it needs no capture restart.
-	@Published var desktopAudioVolume = AppSettings.default.desktopAudioVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard desktopAudioVolume != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var desktopAudioVolume = AppSettings.default.desktopAudioVolume
 
 	/// Mix level (0...1) of the microphone in saved clips.
-	@Published var microphoneVolume = AppSettings.default.microphoneVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard microphoneVolume != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var microphoneVolume = AppSettings.default.microphoneVolume
 
 	@Published var hotkey: Hotkey = .default {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard hotkey != oldValue else { return }
-			persistSettings()
 			updateGlobalHotkeys()
 		}
 	}
@@ -148,7 +123,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard startRecordingHotkey != oldValue else { return }
-			persistSettings()
 			updateGlobalHotkeys()
 		}
 	}
@@ -157,20 +131,13 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard alwaysRecordEnabled != oldValue else { return }
-			persistSettings()
 			if alwaysRecordEnabled {
 				startCapture(reason: .alwaysRecord)
 			}
 		}
 	}
 
-	@Published var saveFeedbackEnabled = AppSettings.default.saveFeedbackEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard saveFeedbackEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var saveFeedbackEnabled = AppSettings.default.saveFeedbackEnabled
 
 	@Published var saveFeedbackVolume = AppSettings.default.saveFeedbackVolume {
 		didSet {
@@ -184,7 +151,6 @@ final class AppState: ObservableObject {
 				saveFeedbackVolume = clamped
 				return
 			}
-			persistSettings()
 		}
 	}
 
@@ -193,17 +159,10 @@ final class AppState: ObservableObject {
 			guard !isRestoringSettings else { return }
 			guard saveFeedbackSound != oldValue else { return }
 			soundFeedback.invalidate(.saved)
-			persistSettings()
 		}
 	}
 
-	@Published var recordingStartFeedbackEnabled = AppSettings.default.recordingStartFeedbackEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingStartFeedbackEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var recordingStartFeedbackEnabled = AppSettings.default.recordingStartFeedbackEnabled
 
 	@Published var recordingStartFeedbackVolume = AppSettings.default.recordingStartFeedbackVolume {
 		didSet {
@@ -217,7 +176,6 @@ final class AppState: ObservableObject {
 				recordingStartFeedbackVolume = clamped
 				return
 			}
-			persistSettings()
 		}
 	}
 
@@ -226,17 +184,10 @@ final class AppState: ObservableObject {
 			guard !isRestoringSettings else { return }
 			guard recordingStartFeedbackSound != oldValue else { return }
 			soundFeedback.invalidate(.recordingStart)
-			persistSettings()
 		}
 	}
 
-	@Published var recordingEndFeedbackEnabled = AppSettings.default.recordingEndFeedbackEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingEndFeedbackEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var recordingEndFeedbackEnabled = AppSettings.default.recordingEndFeedbackEnabled
 
 	@Published var recordingEndFeedbackVolume = AppSettings.default.recordingEndFeedbackVolume {
 		didSet {
@@ -250,7 +201,6 @@ final class AppState: ObservableObject {
 				recordingEndFeedbackVolume = clamped
 				return
 			}
-			persistSettings()
 		}
 	}
 
@@ -259,17 +209,10 @@ final class AppState: ObservableObject {
 			guard !isRestoringSettings else { return }
 			guard recordingEndFeedbackSound != oldValue else { return }
 			soundFeedback.invalidate(.recordingEnd)
-			persistSettings()
 		}
 	}
 
-	@Published var errorFeedbackEnabled = AppSettings.default.errorFeedbackEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard errorFeedbackEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var errorFeedbackEnabled = AppSettings.default.errorFeedbackEnabled
 
 	@Published var errorFeedbackVolume = AppSettings.default.errorFeedbackVolume {
 		didSet {
@@ -283,7 +226,6 @@ final class AppState: ObservableObject {
 				errorFeedbackVolume = clamped
 				return
 			}
-			persistSettings()
 			playErrorFeedback()
 		}
 	}
@@ -293,7 +235,6 @@ final class AppState: ObservableObject {
 			guard !isRestoringSettings else { return }
 			guard errorFeedbackSound != oldValue else { return }
 			soundFeedback.invalidate(.error)
-			persistSettings()
 			playErrorFeedback()
 		}
 	}
@@ -302,7 +243,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard discordRPCEnabled != oldValue else { return }
-			persistSettings()
 			Task {
 				await discordRPCClient.setEnabled(discordRPCEnabled)
 				if discordRPCEnabled {
@@ -325,7 +265,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard shareGamePresenceEnabled != oldValue else { return }
-			persistSettings()
 			refreshGamePresenceIfRecording()
 		}
 	}
@@ -334,7 +273,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard shareRobloxExperienceEnabled != oldValue else { return }
-			persistSettings()
 			refreshGamePresenceIfRecording()
 		}
 	}
@@ -349,7 +287,6 @@ final class AppState: ObservableObject {
 				return
 			}
 
-			persistSettings()
 
 			if recordMicrophoneEnabled {
 				Task {
@@ -383,55 +320,25 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard recordDesktopAudioEnabled != oldValue else { return }
-			persistSettings()
 			restartCaptureSilently()
 		}
 	}
 
 	/// only affects the next manual start's picker prompt, so no capture restart here
-	@Published var captureTargetPromptEnabled = AppSettings.default.captureTargetPromptEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard captureTargetPromptEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var captureTargetPromptEnabled = AppSettings.default.captureTargetPromptEnabled
 
 	@Published var fileLoggingEnabled = AppSettings.default.fileLoggingEnabled {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard fileLoggingEnabled != oldValue else { return }
 			AppLog.fileLoggingEnabled = fileLoggingEnabled
-			persistSettings()
-		}
-	}
-
-	@Published var analyticsEnabled = AppSettings.default.analyticsEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard analyticsEnabled != oldValue else { return }
-			persistSettings()
-			let enabled = analyticsEnabled
-			Task { await analytics.setEnabled(enabled) }
 		}
 	}
 
 	/// opt-in to the sparkle `beta` channel
-	@Published var betaUpdatesEnabled = AppSettings.default.betaUpdatesEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard betaUpdatesEnabled != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var betaUpdatesEnabled = AppSettings.default.betaUpdatesEnabled
 
-	@Published var enabledUploadProviderIDs = AppSettings.default.enabledUploadProviderIDs {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard enabledUploadProviderIDs != oldValue else { return }
-			persistSettings()
-		}
-	}
+	@Published var enabledUploadProviderIDs = AppSettings.default.enabledUploadProviderIDs
 
 	/// Enabled hosts in catalog order, which is the order the share menu uses.
 	var enabledUploadProviders: [ClipUploadProvider] {
@@ -455,7 +362,6 @@ final class AppState: ObservableObject {
 		didSet {
 			guard !isRestoringSettings else { return }
 			guard outputDirectoryPath != oldValue else { return }
-			persistSettings()
 			// a new folder may be on a different volume, so re-evaluate now
 			refreshStorageWarning()
 		}
@@ -471,7 +377,6 @@ final class AppState: ObservableObject {
 	private let captureManager: CaptureManager
 	let clipLibrary: ClipLibrary
 	private let discordRPCClient: DiscordRPCClient
-	private let analytics: any AnalyticsTracking
 	private let hotkeyManager: GlobalHotkeyManager
 	private let soundFeedback = SoundFeedbackController()
 	private var storageMonitor: StorageMonitor!
@@ -509,13 +414,11 @@ final class AppState: ObservableObject {
 		captureManager: CaptureManager = CaptureManager(),
 		clipLibrary: ClipLibrary = ClipLibrary(),
 		discordRPCClient: DiscordRPCClient = DiscordRPCClient(),
-		analytics: any AnalyticsTracking = NoopAnalytics(),
 		hotkeyManager: GlobalHotkeyManager = .shared
 	) {
 		self.captureManager = captureManager
 		self.clipLibrary = clipLibrary
 		self.discordRPCClient = discordRPCClient
-		self.analytics = analytics
 		self.hotkeyManager = hotkeyManager
 		gameDetector = GamePresenceDetector()
 
@@ -553,7 +456,6 @@ final class AppState: ObservableObject {
 		shareGamePresenceEnabled = settings.shareGamePresenceEnabled
 		shareRobloxExperienceEnabled = settings.shareRobloxExperienceEnabled
 		fileLoggingEnabled = settings.fileLoggingEnabled
-		analyticsEnabled = settings.analyticsEnabled
 		betaUpdatesEnabled = settings.betaUpdatesEnabled
 		enabledUploadProviderIDs = settings.enabledUploadProviderIDs
 		recordMicrophoneEnabled = settings.recordMicrophoneEnabled
@@ -571,12 +473,7 @@ final class AppState: ObservableObject {
 		}
 		Task { await loadAvailableResolutions() }
 		storageMonitor = StorageMonitor { [weak self] message in
-			guard let self else { return }
-			let warningWasVisible = lowStorageWarningMessage != nil
-			lowStorageWarningMessage = message
-			if !warningWasVisible, message != nil {
-				Task { await analytics.lowStorageWarningShown() }
-			}
+			self?.lowStorageWarningMessage = message
 		}
 		storageMonitor.start()
 		Task {
@@ -587,13 +484,6 @@ final class AppState: ObservableObject {
 	}
 
 	private func setupDefaultsObservers() {
-		Defaults.observe(.analyticsEnabled) { [weak self] change in
-			guard let self else { return }
-			Task { @MainActor in
-				await self.analytics.setEnabled(change.newValue)
-			}
-		}.tieToLifetime(of: self)
-
 		Defaults.observe(.fileLoggingEnabled) { change in
 			AppLog.fileLoggingEnabled = change.newValue
 		}.tieToLifetime(of: self)
@@ -661,7 +551,6 @@ final class AppState: ObservableObject {
 		shareGamePresenceEnabled = settings.shareGamePresenceEnabled
 		shareRobloxExperienceEnabled = settings.shareRobloxExperienceEnabled
 		fileLoggingEnabled = settings.fileLoggingEnabled
-		analyticsEnabled = settings.analyticsEnabled
 		betaUpdatesEnabled = settings.betaUpdatesEnabled
 		enabledUploadProviderIDs = settings.enabledUploadProviderIDs
 		recordMicrophoneEnabled = settings.recordMicrophoneEnabled
@@ -671,10 +560,7 @@ final class AppState: ObservableObject {
 		outputDirectoryPath = settings.outputDirectoryPath
 		isRestoringSettings = false
 
-		persistSettings()
 		AppLog.fileLoggingEnabled = fileLoggingEnabled
-		let shouldEnableAnalytics = analyticsEnabled
-		Task { await analytics.setEnabled(shouldEnableAnalytics) }
 		updateGlobalHotkeys()
 		Task { await discordRPCClient.setEnabled(discordRPCEnabled) }
 		if wasAlwaysRecording, !alwaysRecordEnabled, isCapturing {
@@ -703,15 +589,6 @@ final class AppState: ObservableObject {
 
 	func saveReplay() {
 		Task { await saveReplayAsync() }
-	}
-
-	func trackAppOpened() {
-		let settings = analyticsSettingsSnapshot
-		Task { await analytics.appOpened(settings: settings) }
-	}
-
-	func trackClipAction(action: String, result: String = "success", provider: String? = nil) {
-		Task { await analytics.clipAction(action: action, result: result, provider: provider) }
 	}
 
 	func toggleCapture() {
@@ -821,11 +698,11 @@ final class AppState: ObservableObject {
 		AppLog.error(.app, "Resolutions did not load after multiple tries")
 	}
 
-	private func startCapture(reason: AnalyticsCaptureStartReason) {
+	private func startCapture(reason: CaptureStartReason) {
 		Task { await startCaptureAsync(reason: reason) }
 	}
 
-	private func startCaptureAsync(reason: AnalyticsCaptureStartReason) async {
+	private func startCaptureAsync(reason: CaptureStartReason) async {
 		let isAutomatic = reason != .manual
 		if isDisplayOrSystemAsleep {
 			return
@@ -866,8 +743,6 @@ final class AppState: ObservableObject {
 				microphoneDeviceID: selectedMicrophoneDeviceID
 			)
 			isCapturing = true
-			let settings = analyticsSettingsSnapshot
-			Task { await analytics.captureSessionStarted(reason: reason, settings: settings) }
 			automaticRestartFailureCount = 0
 			automaticRetryAttempt = 0
 			updateDiscordActivity(.recording(game: nil, joinURL: nil, artURL: nil))
@@ -882,16 +757,6 @@ final class AppState: ObservableObject {
 				// Refresh so the menu-bar permission banner reflects reality.
 				permissionState = PermissionManager.currentState()
 			}
-			let category = analyticsErrorCategory(error)
-			let willRetry = isAutomatic && CaptureRetryPolicy.shouldRetry(after: error)
-			Task {
-				await analytics.captureStartFailed(
-					reason: reason,
-					category: category,
-					retrying: willRetry
-				)
-			}
-
 			if isAutomatic {
 				if isDisplayOrSystemAsleep {
 					return
@@ -928,15 +793,12 @@ final class AppState: ObservableObject {
 		}
 	}
 
-	private func stopCaptureAsync(reason: AnalyticsCaptureEndReason = .manual) async {
+	private func stopCaptureAsync() async {
 		automaticCaptureRetryTask?.cancel()
 		await captureManager.stop()
 		isCapturing = false
-		Task { await analytics.captureSessionEnded(reason: reason) }
 		updateDiscordActivity(.idle)
-		if reason == .manual {
-			playRecordingEndFeedback()
-		}
+		playRecordingEndFeedback()
 	}
 
 	/// Presents the macOS content picker and returns the chosen filter, boxed so it
@@ -1022,15 +884,6 @@ final class AppState: ObservableObject {
 	}
 
 	private func saveReplayAsync() async {
-		let requestedDuration = replayDuration
-		let requestedContainerID = selectedContainer.id
-		let startedAt = Date()
-		Task {
-			await analytics.replaySaveRequested(
-				duration: requestedDuration,
-				containerID: requestedContainerID
-			)
-		}
 		do {
 			let url = try await captureManager.saveReplay(
 				seconds: replayDuration, container: selectedContainer,
@@ -1039,20 +892,10 @@ final class AppState: ObservableObject {
 			let clipDuration = try await resolvedClipDuration(for: url)
 			let clip = try await clipLibrary.addClip(url: url, duration: clipDuration)
 			lastClip = clip
-			let processingMilliseconds = Int(Date().timeIntervalSince(startedAt) * 1000)
-			Task {
-				await analytics.replaySaved(
-					duration: requestedDuration,
-					containerID: requestedContainerID,
-					processingMilliseconds: processingMilliseconds
-				)
-			}
 			playReplaySavedFeedback()
 			refreshStorageWarning()
 		} catch {
 			AppLog.error(.app, "Save replay failed:", error)
-			let category = analyticsErrorCategory(error)
-			Task { await analytics.replaySaveFailed(category: category) }
 			playErrorFeedback()
 		}
 	}
@@ -1202,10 +1045,7 @@ final class AppState: ObservableObject {
 			// true afterwards instead of this task clobbering it.
 			isCapturing = false
 			updateDiscordActivity(.idle)
-			Task {
-				await captureManager.stop()
-				await analytics.captureSessionEnded(reason: .sleep)
-			}
+			Task { await captureManager.stop() }
 		}
 	}
 
@@ -1229,11 +1069,6 @@ final class AppState: ObservableObject {
 			playErrorFeedback()
 		}
 		AppLog.error(.app, "Capture interrupted:", error)
-		let category = analyticsErrorCategory(error)
-		Task {
-			await analytics.captureInterrupted(category: category, retrying: true)
-			await analytics.captureSessionEnded(reason: .interrupted)
-		}
 		scheduleCaptureRetry()
 	}
 
@@ -1254,72 +1089,11 @@ final class AppState: ObservableObject {
 		}
 	}
 
-	private var analyticsSettingsSnapshot: AnalyticsSettingsSnapshot {
-		AnalyticsSettingsSnapshot(
-			replayDurationBucket: PostHogAnalytics.durationBucket(for: replayDuration),
-			resolution: selectedResolution?.id ?? preferredResolutionID ?? "unknown",
-			quality: selectedQuality.id,
-			frameRate: selectedFrameRate.framesPerSecond,
-			container: selectedContainer.id,
-			audioCodec: selectedAudioCodec.id,
-			alwaysRecordEnabled: alwaysRecordEnabled,
-			microphoneEnabled: recordMicrophoneEnabled,
-			desktopAudioEnabled: recordDesktopAudioEnabled,
-			captureTargetPromptEnabled: captureTargetPromptEnabled,
-			discordRPCEnabled: discordRPCEnabled,
-			gamePresenceEnabled: shareGamePresenceEnabled,
-			robloxExperienceEnabled: shareRobloxExperienceEnabled,
-			// Kept as two booleans so the existing analytics schema stays intact,
-			// even though uploads are now a list of providers.
-			catboxEnabled: enabledUploadProviderIDs.contains(ClipUploadProvider.catboxID),
-			litterboxEnabled: enabledUploadProviderIDs.contains(ClipUploadProvider.litterboxID),
-			launchAtLoginEnabled: launchAtLoginEnabled,
-			betaUpdatesEnabled: betaUpdatesEnabled,
-			customOutputDirectory: outputDirectoryPath != nil
-		)
-	}
-
-	private func analyticsErrorCategory(_ error: Error) -> String {
-		if let captureError = error as? CaptureError {
-			switch captureError {
-			case .noDisplay:
-				return "no_display"
-			case .noAudioDevice:
-				return "no_audio_device"
-			case .writerUnavailable:
-				return "writer_unavailable"
-			case .noFramesCaptured:
-				return "no_frames"
-			case .exportFailed:
-				return "export_failed"
-			case .saveInProgress:
-				return "save_in_progress"
-			case .invalidDuration:
-				return "invalid_duration"
-			case .writerFinishTimedOut:
-				return "writer_timeout"
-			case let .streamStopped(reason):
-				// Split these apart deliberately. A stop with no error at all is the
-				// signature of the macOS 14.7–15.3 ScreenCaptureKit bug, so counting
-				// it separately shows how often that fires in the wild. Only the
-				// fixed category is reported, never the reason text.
-				return reason == nil ? "stream_stopped_null_error" : "stream_stopped"
-			}
-		}
-
-		return "unknown"
-	}
-
 	private func updateGlobalHotkeys() {
 		hotkeyManager.updateHotkeys(
 			saveReplay: hotkey,
 			recordToggle: startRecordingHotkey
 		)
-	}
-
-	private func persistSettings() {
-		let settings = analyticsSettingsSnapshot
-		Task { await analytics.settingsUpdated(settings) }
 	}
 
 	private func refreshStorageWarning() {

@@ -33,7 +33,6 @@ struct AppSettings: Codable {
 	var shareGamePresenceEnabled: Bool
 	var shareRobloxExperienceEnabled: Bool
 	var fileLoggingEnabled: Bool
-	var analyticsEnabled: Bool
 
 	var betaUpdatesEnabled: Bool
 	/// IDs from `ClipUploadProvider.providers`, in the order the user enabled them.
@@ -76,7 +75,6 @@ struct AppSettings: Codable {
 		shareGamePresenceEnabled: true,
 		shareRobloxExperienceEnabled: true,
 		fileLoggingEnabled: false,
-		analyticsEnabled: true,
 
 		betaUpdatesEnabled: false,
 		enabledUploadProviderIDs: [],
@@ -115,7 +113,6 @@ struct AppSettings: Codable {
 		case shareGamePresenceEnabled
 		case shareRobloxExperienceEnabled
 		case fileLoggingEnabled
-		case analyticsEnabled
 
 		case betaUpdatesEnabled
 		case enabledUploadProviderIDs
@@ -158,7 +155,6 @@ struct AppSettings: Codable {
 		shareGamePresenceEnabled: Bool = AppSettings.default.shareGamePresenceEnabled,
 		shareRobloxExperienceEnabled: Bool = AppSettings.default.shareRobloxExperienceEnabled,
 		fileLoggingEnabled: Bool = AppSettings.default.fileLoggingEnabled,
-		analyticsEnabled: Bool = AppSettings.default.analyticsEnabled,
 		betaUpdatesEnabled: Bool = AppSettings.default.betaUpdatesEnabled,
 		enabledUploadProviderIDs: [String] = AppSettings.default.enabledUploadProviderIDs,
 		recordMicrophoneEnabled: Bool = AppSettings.default.recordMicrophoneEnabled,
@@ -194,7 +190,6 @@ struct AppSettings: Codable {
 		self.shareGamePresenceEnabled = shareGamePresenceEnabled
 		self.shareRobloxExperienceEnabled = shareRobloxExperienceEnabled
 		self.fileLoggingEnabled = fileLoggingEnabled
-		self.analyticsEnabled = analyticsEnabled
 
 		self.betaUpdatesEnabled = betaUpdatesEnabled
 		self.enabledUploadProviderIDs = enabledUploadProviderIDs
@@ -243,7 +238,6 @@ struct AppSettings: Codable {
 		shareGamePresenceEnabled = try container.decodeIfPresent(Bool.self, forKey: .shareGamePresenceEnabled) ?? true
 		shareRobloxExperienceEnabled = try container.decodeIfPresent(Bool.self, forKey: .shareRobloxExperienceEnabled) ?? true
 		fileLoggingEnabled = try container.decodeIfPresent(Bool.self, forKey: .fileLoggingEnabled) ?? false
-		analyticsEnabled = try container.decodeIfPresent(Bool.self, forKey: .analyticsEnabled) ?? true
 
 		betaUpdatesEnabled = try container.decodeIfPresent(Bool.self, forKey: .betaUpdatesEnabled) ?? false
 		if let storedProviderIDs = try container.decodeIfPresent(
@@ -306,7 +300,6 @@ struct AppSettings: Codable {
 		try container.encode(shareGamePresenceEnabled, forKey: .shareGamePresenceEnabled)
 		try container.encode(shareRobloxExperienceEnabled, forKey: .shareRobloxExperienceEnabled)
 		try container.encode(fileLoggingEnabled, forKey: .fileLoggingEnabled)
-		try container.encode(analyticsEnabled, forKey: .analyticsEnabled)
 
 		try container.encode(betaUpdatesEnabled, forKey: .betaUpdatesEnabled)
 		try container.encode(enabledUploadProviderIDs, forKey: .enabledUploadProviderIDs)
@@ -402,7 +395,6 @@ enum AppSettingsStorage {
 		Defaults[.shareGamePresenceEnabled] = s.shareGamePresenceEnabled
 		Defaults[.shareRobloxExperienceEnabled] = s.shareRobloxExperienceEnabled
 		Defaults[.fileLoggingEnabled] = s.fileLoggingEnabled
-		Defaults[.analyticsEnabled] = s.analyticsEnabled
 		Defaults[.betaUpdatesEnabled] = s.betaUpdatesEnabled
 		Defaults[.enabledUploadProviderIDs] = s.enabledUploadProviderIDs
 		Defaults[.recordMicrophoneEnabled] = s.recordMicrophoneEnabled

@@ -40,13 +40,8 @@ struct HomeView: View {
 						ForEach(filteredClips) { clip in
 							Button {
 								selectedClip = clip
-								appState.trackClipAction(action: "open")
 							} label: {
 								ClipCard(clip: clip, onFavorite: {
-									appState.trackClipAction(
-										action: "favorite",
-										result: clip.isFavorite ? "disabled" : "enabled"
-									)
 									appState.clipLibrary.toggleFavorite(clip: clip)
 								}, onDelete: {
 									if selectedClip?.id == clip.id {
@@ -54,7 +49,6 @@ struct HomeView: View {
 									}
 									Task { await appState.clipLibrary.deleteClip(clip) }
 									appState.clipWasDeleted(clip)
-									appState.trackClipAction(action: "delete", result: "requested")
 								})
 								.overlay(
 									RoundedRectangle(cornerRadius: 8)
@@ -309,14 +303,10 @@ struct TrimEditorView: View {
 					// The clip was rewritten in place, so its cached first frame
 					// is no longer the frame it starts on.
 					ClipThumbnailCache.shared.invalidate(clipID: clip.id)
-					appState.trackClipAction(action: "trim")
 				} catch {
 					try? FileManager.default.removeItem(at: tempURL)
 					print("Error saving trimmed clip: \(error)")
-					appState.trackClipAction(action: "trim", result: "failed")
 				}
-			} else {
-				appState.trackClipAction(action: "trim", result: "failed")
 			}
 			isTrimming = false
 		}
@@ -325,7 +315,6 @@ struct TrimEditorView: View {
 	private func copyClipToPasteboard(_ url: URL) {
 		NSPasteboard.general.clearContents()
 		NSPasteboard.general.writeObjects([url as NSURL])
-		appState.trackClipAction(action: "copy")
 	}
 
 	private func showUploadFailure(_ error: Error, provider: ClipUploadProvider) {
@@ -333,7 +322,6 @@ struct TrimEditorView: View {
 		uploadSuccess = false
 		uploadErrorMessage = (error as? LocalizedError)?.errorDescription
 		uploadFailed = true
-		appState.trackClipAction(action: "upload", result: "failed", provider: provider.id)
 		Task {
 			try? await Task.sleep(nanoseconds: 5_000_000_000)
 			uploadFailed = false
@@ -349,7 +337,6 @@ struct TrimEditorView: View {
 		uploadErrorMessage = nil
 		showProgressPopover = true
 		uploadProgress = 0.0
-		appState.trackClipAction(action: "upload", result: "started", provider: provider.id)
 
 		uploadTask = Task { @MainActor in
 			do {
@@ -364,7 +351,6 @@ struct TrimEditorView: View {
 				NSPasteboard.general.clearContents()
 				NSPasteboard.general.setString(link.absoluteString, forType: .string)
 				uploadSuccess = true
-				appState.trackClipAction(action: "upload", provider: provider.id)
 				try? await Task.sleep(nanoseconds: 2_500_000_000)
 				uploadSuccess = false
 				isUploading = false
@@ -372,7 +358,6 @@ struct TrimEditorView: View {
 			} catch is CancellationError {
 				isUploading = false
 				showProgressPopover = false
-				appState.trackClipAction(action: "upload", result: "cancelled", provider: provider.id)
 			} catch {
 				AppLog.error(.library, "Upload to \(provider.id) failed:", error)
 				showUploadFailure(error, provider: provider)
