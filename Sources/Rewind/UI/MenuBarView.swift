@@ -119,14 +119,11 @@ struct MenuBarView: View {
 		if appState.alwaysRecordEnabled {
 			return appState.isCapturing ? "Recording (Always)" : "Start Recording"
 		}
-		if appState.appTriggerCaptureActive {
-			return "Recording (App)"
-		}
 		return appState.isCapturing ? "Stop Recording" : "Start Recording"
 	}
 
 	private var recordingButtonDisabled: Bool {
-		appState.isStopLocked && appState.isCapturing
+		appState.alwaysRecordEnabled && appState.isCapturing
 	}
 
 	@ViewBuilder
