@@ -7,7 +7,7 @@ final class AppCompositionRoot {
 	let updaterController: UpdaterController
 
 	private init() {
-		DefaultsMigration.migrateLegacySettingsIfNeeded()
+		LegacySettingsMigration.migrateIfNeeded()
 		let hotkeyManager = GlobalHotkeyManager.shared
 		let appState = AppState(hotkeyManager: hotkeyManager)
 		let updaterController = UpdaterController()

@@ -321,18 +321,4 @@ final class MicrophoneCaptureTests: XCTestCase {
 		let audioTrackCount = try await finishAndCountAudioTracks(writer)
 		XCTAssertEqual(audioTrackCount, 2, "expected separate system-audio and microphone tracks")
 	}
-
-	func testAppSettingsRoundTripsRecordMicrophoneEnabled() {
-		let defaults = UserDefaults.standard
-		let storageKey = "settings.app.v1"
-		defaults.removeObject(forKey: storageKey)
-		defer { defaults.removeObject(forKey: storageKey) }
-
-		var settings = AppSettings.default
-		settings.recordMicrophoneEnabled = true
-		AppSettingsStorage.save(settings)
-
-		let loaded = AppSettingsStorage.load()
-		XCTAssertTrue(loaded.recordMicrophoneEnabled)
-	}
 }

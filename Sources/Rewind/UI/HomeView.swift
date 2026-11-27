@@ -1,4 +1,5 @@
 import AVKit
+import Defaults
 import SwiftUI
 
 struct HomeView: View {
@@ -157,6 +158,7 @@ struct ClipCard: View {
 struct TrimEditorView: View {
 	let clip: Clip
 	@ObservedObject var appState: AppState
+	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
 	@State private var playerView = AVPlayerView()
 	@State private var isUploading = false
 	@State private var uploadSuccess = false
@@ -195,7 +197,7 @@ struct TrimEditorView: View {
 							copyClipToPasteboard(clip.url)
 						}
 
-						ForEach(appState.enabledUploadProviders) { provider in
+						ForEach(ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)) { provider in
 							if provider.supportsExpiration {
 								Menu("Upload to \(provider.displayName)") {
 									Picker("Expiration", selection: $uploadExpiration) {

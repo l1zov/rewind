@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Defaults
 
 @MainActor
 final class AppLifecycleController: NSObject {
@@ -94,8 +95,8 @@ final class AppLifecycleController: NSObject {
 		)
 
 		hotkeyManager.register(
-			saveReplayHotkey: appState.hotkey,
-			recordToggleHotkey: appState.startRecordingHotkey
+			saveReplayHotkey: Defaults[.hotkey],
+			recordToggleHotkey: Defaults[.startRecordingHotkey]
 		)
 	}
 

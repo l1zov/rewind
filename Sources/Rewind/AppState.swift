@@ -16,20 +16,6 @@ final class AppState: ObservableObject {
 	)
 
 	@Published private(set) var isCapturing = false
-	@Published var replayDuration: TimeInterval = 30 {
-		didSet {
-			guard !isRestoringSettings else { return }
-			let clamped = min(
-				max(replayDuration, AppSettings.replayDurationRange.lowerBound),
-				AppSettings.replayDurationRange.upperBound
-			)
-			if clamped != replayDuration {
-				replayDuration = clamped
-				return
-			}
-		}
-	}
-
 	@Published private(set) var lastClip: Clip?
 
 	@Published var clipToOpen: Clip?
@@ -38,15 +24,12 @@ final class AppState: ObservableObject {
 	/// settings, so this is initialized from and written straight to that store.
 	@Published var launchAtLoginEnabled: Bool = LaunchAtLogin.isEnabled {
 		didSet {
-			guard !isRestoringSettings else { return }
-			guard launchAtLoginEnabled != oldValue else { return }
+			guard launchAtLoginEnabled != LaunchAtLogin.isEnabled else { return }
 			do {
 				try LaunchAtLogin.setEnabled(launchAtLoginEnabled)
 			} catch {
 				AppLog.error(.app, "Failed to update launch at login:", error)
-				isRestoringSettings = true
-				launchAtLoginEnabled = oldValue
-				isRestoringSettings = false
+				launchAtLoginEnabled = LaunchAtLogin.isEnabled
 			}
 		}
 	}
@@ -55,307 +38,21 @@ final class AppState: ObservableObject {
 	@Published private(set) var availableResolutions: [CaptureResolution] = []
 	@Published private(set) var isLoadingResolutions = false
 	@Published private(set) var resolutionLoadingMessage: String?
+	// runtime state, not a setting: it depends on which displays are connected right now
 	@Published var selectedResolution: CaptureResolution? {
 		didSet {
-			guard !isRestoringSettings else { return }
 			guard selectedResolution != oldValue else { return }
 			preferredResolutionID = selectedResolution?.id
-			if oldValue == nil {
-				restartCaptureSilently()
-				return
+			// the first pick after resolutions load is a fallback, not a user choice, so
+			// it mustn't overwrite a preferred resolution saved on a different display
+			if oldValue != nil {
+				Defaults[.resolutionID] = preferredResolutionID
 			}
 			restartCaptureSilently()
 		}
 	}
 
 	@Published private(set) var availableMicrophones: [MicrophoneDevice] = []
-	/// nil = system default input
-	@Published var selectedMicrophoneDeviceID: String? {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard selectedMicrophoneDeviceID != oldValue else { return }
-			restartCaptureSilently()
-		}
-	}
-
-	@Published var selectedQuality: QualityPreset = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard selectedQuality != oldValue else { return }
-			restartCaptureSilently()
-		}
-	}
-
-	@Published var selectedFrameRate: CaptureFrameRate = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard selectedFrameRate != oldValue else { return }
-			restartCaptureSilently()
-		}
-	}
-
-	@Published var selectedContainer: CaptureContainer = .default
-
-	@Published var selectedAudioCodec: CaptureAudioCodec = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard selectedAudioCodec != oldValue else { return }
-			restartCaptureSilently()
-		}
-	}
-
-	/// Mix level (0...1) of desktop audio in saved clips. Applied when a clip is
-	/// saved, so changing it needs no capture restart.
-	@Published var desktopAudioVolume = AppSettings.default.desktopAudioVolume
-
-	/// Mix level (0...1) of the microphone in saved clips.
-	@Published var microphoneVolume = AppSettings.default.microphoneVolume
-
-	@Published var hotkey: Hotkey = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard hotkey != oldValue else { return }
-			updateGlobalHotkeys()
-		}
-	}
-
-	@Published var startRecordingHotkey: Hotkey = .startRecordingDefault {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard startRecordingHotkey != oldValue else { return }
-			updateGlobalHotkeys()
-		}
-	}
-
-	@Published var alwaysRecordEnabled = AppSettings.default.alwaysRecordEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard alwaysRecordEnabled != oldValue else { return }
-			if alwaysRecordEnabled {
-				startCapture(reason: .alwaysRecord)
-			}
-		}
-	}
-
-	@Published var saveFeedbackEnabled = AppSettings.default.saveFeedbackEnabled
-
-	@Published var saveFeedbackVolume = AppSettings.default.saveFeedbackVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard saveFeedbackVolume != oldValue else { return }
-			let clamped = min(
-				max(saveFeedbackVolume, AppSettings.saveFeedbackVolumeRange.lowerBound),
-				AppSettings.saveFeedbackVolumeRange.upperBound
-			)
-			if clamped != saveFeedbackVolume {
-				saveFeedbackVolume = clamped
-				return
-			}
-		}
-	}
-
-	@Published var saveFeedbackSound: FeedbackSound = .default {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard saveFeedbackSound != oldValue else { return }
-			soundFeedback.invalidate(.saved)
-		}
-	}
-
-	@Published var recordingStartFeedbackEnabled = AppSettings.default.recordingStartFeedbackEnabled
-
-	@Published var recordingStartFeedbackVolume = AppSettings.default.recordingStartFeedbackVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingStartFeedbackVolume != oldValue else { return }
-			let clamped = min(
-				max(recordingStartFeedbackVolume, AppSettings.saveFeedbackVolumeRange.lowerBound),
-				AppSettings.saveFeedbackVolumeRange.upperBound
-			)
-			if clamped != recordingStartFeedbackVolume {
-				recordingStartFeedbackVolume = clamped
-				return
-			}
-		}
-	}
-
-	@Published var recordingStartFeedbackSound: FeedbackSound = .defaultStart {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingStartFeedbackSound != oldValue else { return }
-			soundFeedback.invalidate(.recordingStart)
-		}
-	}
-
-	@Published var recordingEndFeedbackEnabled = AppSettings.default.recordingEndFeedbackEnabled
-
-	@Published var recordingEndFeedbackVolume = AppSettings.default.recordingEndFeedbackVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingEndFeedbackVolume != oldValue else { return }
-			let clamped = min(
-				max(recordingEndFeedbackVolume, AppSettings.saveFeedbackVolumeRange.lowerBound),
-				AppSettings.saveFeedbackVolumeRange.upperBound
-			)
-			if clamped != recordingEndFeedbackVolume {
-				recordingEndFeedbackVolume = clamped
-				return
-			}
-		}
-	}
-
-	@Published var recordingEndFeedbackSound: FeedbackSound = .defaultEnd {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordingEndFeedbackSound != oldValue else { return }
-			soundFeedback.invalidate(.recordingEnd)
-		}
-	}
-
-	@Published var errorFeedbackEnabled = AppSettings.default.errorFeedbackEnabled
-
-	@Published var errorFeedbackVolume = AppSettings.default.errorFeedbackVolume {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard errorFeedbackVolume != oldValue else { return }
-			let clamped = min(
-				max(errorFeedbackVolume, AppSettings.saveFeedbackVolumeRange.lowerBound),
-				AppSettings.saveFeedbackVolumeRange.upperBound
-			)
-			if clamped != errorFeedbackVolume {
-				errorFeedbackVolume = clamped
-				return
-			}
-			playErrorFeedback()
-		}
-	}
-
-	@Published var errorFeedbackSound: FeedbackSound = .defaultError {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard errorFeedbackSound != oldValue else { return }
-			soundFeedback.invalidate(.error)
-			playErrorFeedback()
-		}
-	}
-
-	@Published var discordRPCEnabled = AppSettings.default.discordRPCEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard discordRPCEnabled != oldValue else { return }
-			Task {
-				await discordRPCClient.setEnabled(discordRPCEnabled)
-				if discordRPCEnabled {
-					self.publishDiscordPresenceWithRetry(for: self.discordActivityState)
-					// The poller exits as soon as it observes discordRPCEnabled == false
-					// (see startGamePresenceUpdates), so re-enabling mid-recording must
-					// restart it explicitly or presence stays frozen on the stale game.
-					if self.isCapturing, self.discordActivityState.isRecording, self.gamePresenceTask == nil {
-						self.startGamePresenceUpdates()
-					}
-				} else {
-					discordPresenceRetryTask?.cancel()
-					discordPresenceRetryTask = nil
-				}
-			}
-		}
-	}
-
-	@Published var shareGamePresenceEnabled = AppSettings.default.shareGamePresenceEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard shareGamePresenceEnabled != oldValue else { return }
-			refreshGamePresenceIfRecording()
-		}
-	}
-
-	@Published var shareRobloxExperienceEnabled = AppSettings.default.shareRobloxExperienceEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard shareRobloxExperienceEnabled != oldValue else { return }
-			refreshGamePresenceIfRecording()
-		}
-	}
-
-	@Published var recordMicrophoneEnabled = AppSettings.default.recordMicrophoneEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordMicrophoneEnabled != oldValue else { return }
-
-			if recordMicrophoneEnabled, !Self.supportsMicrophoneCapture {
-				recordMicrophoneEnabled = false
-				return
-			}
-
-
-			if recordMicrophoneEnabled {
-				Task {
-					do {
-						try await PermissionManager.ensureMicrophoneAccess()
-						permissionState = PermissionManager.currentState()
-					} catch {
-						AppLog.error(.app, "Microphone access denied:", error)
-						recordMicrophoneEnabled = false
-					}
-					restartCaptureSilently()
-				}
-			} else {
-				restartCaptureSilently()
-			}
-		}
-	}
-
-	@Published var recordDesktopAudioEnabled = AppSettings.default.recordDesktopAudioEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard recordDesktopAudioEnabled != oldValue else { return }
-			restartCaptureSilently()
-		}
-	}
-
-	/// only affects the next manual start's picker prompt, so no capture restart here
-	@Published var captureTargetPromptEnabled = AppSettings.default.captureTargetPromptEnabled
-
-	@Published var fileLoggingEnabled = AppSettings.default.fileLoggingEnabled {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard fileLoggingEnabled != oldValue else { return }
-			AppLog.fileLoggingEnabled = fileLoggingEnabled
-		}
-	}
-
-	/// opt-in to the sparkle `beta` channel
-	@Published var betaUpdatesEnabled = AppSettings.default.betaUpdatesEnabled
-
-	@Published var enabledUploadProviderIDs = AppSettings.default.enabledUploadProviderIDs
-
-	/// Enabled hosts in catalog order, which is the order the share menu uses.
-	var enabledUploadProviders: [ClipUploadProvider] {
-		ClipUploadProvider.providers.filter { enabledUploadProviderIDs.contains($0.id) }
-	}
-
-	func isUploadProviderEnabled(_ provider: ClipUploadProvider) -> Bool {
-		enabledUploadProviderIDs.contains(provider.id)
-	}
-
-	func setUploadProvider(_ provider: ClipUploadProvider, enabled: Bool) {
-		if enabled {
-			guard !enabledUploadProviderIDs.contains(provider.id) else { return }
-			enabledUploadProviderIDs.append(provider.id)
-		} else {
-			enabledUploadProviderIDs.removeAll { $0 == provider.id }
-		}
-	}
-
-	@Published var outputDirectoryPath: String? {
-		didSet {
-			guard !isRestoringSettings else { return }
-			guard outputDirectoryPath != oldValue else { return }
-			// a new folder may be on a different volume, so re-evaluate now
-			refreshStorageWarning()
-		}
-	}
-
 	@Published private(set) var lowStorageWarningMessage: String?
 	@Published private(set) var isAsleep = false
 
@@ -393,7 +90,6 @@ final class AppState: ObservableObject {
 	private var awaitingScreenGrant = false
 	private var screenGrantPollTask: Task<Void, Never>?
 	private var preferredResolutionID: String?
-	private var isRestoringSettings = false
 	/// Whether the last Discord presence publish succeeded (i.e. Discord is reachable).
 	private var discordPresenceConnected = false
 	private var cancellables = Set<AnyCancellable>()
@@ -415,45 +111,9 @@ final class AppState: ObservableObject {
 		}.store(in: &cancellables)
 
 		permissionState = PermissionManager.currentState()
-		let settings = AppSettingsStorage.load()
-		isRestoringSettings = true
-		replayDuration = settings.replayDuration
-		selectedQuality = settings.qualityPreset
-		selectedFrameRate = settings.frameRateOption
-		selectedContainer = settings.container
-		selectedAudioCodec = settings.audioCodec
-		desktopAudioVolume = settings.desktopAudioVolume
-		microphoneVolume = settings.microphoneVolume
-		preferredResolutionID = settings.resolutionID
-		hotkey = settings.hotkey
-		startRecordingHotkey = settings.startRecordingHotkey
-		alwaysRecordEnabled = settings.alwaysRecordEnabled
-		saveFeedbackEnabled = settings.saveFeedbackEnabled
-		saveFeedbackVolume = settings.saveFeedbackVolume
-		saveFeedbackSound = settings.saveFeedbackSound
-		recordingStartFeedbackEnabled = settings.recordingStartFeedbackEnabled
-		recordingStartFeedbackVolume = settings.recordingStartFeedbackVolume
-		recordingStartFeedbackSound = settings.recordingStartFeedbackSound
-		recordingEndFeedbackEnabled = settings.recordingEndFeedbackEnabled
-		recordingEndFeedbackVolume = settings.recordingEndFeedbackVolume
-		recordingEndFeedbackSound = settings.recordingEndFeedbackSound
-		errorFeedbackEnabled = settings.errorFeedbackEnabled
-		errorFeedbackVolume = settings.errorFeedbackVolume
-		errorFeedbackSound = settings.errorFeedbackSound
-		discordRPCEnabled = settings.discordRPCEnabled
-		shareGamePresenceEnabled = settings.shareGamePresenceEnabled
-		shareRobloxExperienceEnabled = settings.shareRobloxExperienceEnabled
-		fileLoggingEnabled = settings.fileLoggingEnabled
-		betaUpdatesEnabled = settings.betaUpdatesEnabled
-		enabledUploadProviderIDs = settings.enabledUploadProviderIDs
-		recordMicrophoneEnabled = settings.recordMicrophoneEnabled
-		recordDesktopAudioEnabled = settings.recordDesktopAudioEnabled
-		captureTargetPromptEnabled = settings.captureTargetPromptEnabled
-		selectedMicrophoneDeviceID = settings.microphoneDeviceID
-		outputDirectoryPath = settings.outputDirectoryPath
-		isRestoringSettings = false
+		preferredResolutionID = Defaults[.resolutionID]
 		refreshMicrophones()
-		AppLog.fileLoggingEnabled = fileLoggingEnabled
+		AppLog.fileLoggingEnabled = Defaults[.fileLoggingEnabled]
 		Task { [weak self] in
 			await self?.captureManager.setOnCaptureInterruptedHandler { [weak self] error in
 				self?.handleCaptureInterrupted(error)
@@ -465,96 +125,106 @@ final class AppState: ObservableObject {
 		}
 		storageMonitor.start()
 		Task {
-			await discordRPCClient.setEnabled(discordRPCEnabled)
+			await discordRPCClient.setEnabled(Defaults[.discordRPCEnabled])
 			self.publishDiscordPresenceWithRetry(for: self.discordActivityState)
 		}
-		setupDefaultsObservers()
+		observeSettings()
 	}
 
-	private func setupDefaultsObservers() {
-		Defaults.observe(.fileLoggingEnabled) { change in
-			AppLog.fileLoggingEnabled = change.newValue
-		}.tieToLifetime(of: self)
+	// side effects live here, not at write sites, so settings, menu bar, reset and `defaults write` agree
+	private func observeSettings() {
+		onChange(.quality) { $0.restartCaptureSilently() }
+		onChange(.frameRate) { $0.restartCaptureSilently() }
+		onChange(.audioCodec) { $0.restartCaptureSilently() }
+		onChange(.recordDesktopAudioEnabled) { $0.restartCaptureSilently() }
+		onChange(.microphoneDeviceID) { $0.restartCaptureSilently() }
+		onChange(.recordMicrophoneEnabled) { $0.microphoneSettingChanged() }
+		onChange(.hotkey) { $0.updateGlobalHotkeys() }
+		onChange(.startRecordingHotkey) { $0.updateGlobalHotkeys() }
+		onChange(.alwaysRecordEnabled) { appState in
+			if Defaults[.alwaysRecordEnabled] {
+				appState.startCapture(reason: .alwaysRecord)
+			}
+		}
+		for cue in SoundFeedbackController.Cue.allCases {
+			onChange(cue.soundKey) { $0.soundFeedback.invalidate(cue) }
+		}
+		onChange(.discordRPCEnabled) { $0.discordSettingChanged() }
+		onChange(.shareGamePresenceEnabled) { $0.refreshGamePresenceIfRecording() }
+		onChange(.shareRobloxExperienceEnabled) { $0.refreshGamePresenceIfRecording() }
+		onChange(.fileLoggingEnabled) { _ in AppLog.fileLoggingEnabled = Defaults[.fileLoggingEnabled] }
+		// a new folder may be on a different volume, so re-evaluate now
+		onChange(.outputDirectoryPath) { $0.refreshStorageWarning() }
+	}
 
-		Defaults.observe(.discordRPCEnabled) { [weak self] change in
-			guard let self else { return }
-			Task { @MainActor in
-				await self.discordRPCClient.setEnabled(change.newValue)
-				if change.newValue {
-					self.publishDiscordPresenceWithRetry(for: self.discordActivityState)
-					if self.isCapturing, self.discordActivityState.isRecording, self.gamePresenceTask == nil {
-						self.startGamePresenceUpdates()
-					}
-				} else {
-					self.discordPresenceRetryTask?.cancel()
-					self.discordPresenceRetryTask = nil
+	private func onChange<Value: Equatable>(
+		_ key: Defaults.Key<Value>,
+		_ action: @escaping @MainActor @Sendable (AppState) -> Void
+	) {
+		Self.observe(key, owner: self, action)
+	}
+
+	// nonisolated or the kvo closure is inferred main-actor and traps on off-main writes
+	private nonisolated static func observe<Value: Equatable>(
+		_ key: Defaults.Key<Value>,
+		owner: AppState,
+		_ action: @escaping @MainActor @Sendable (AppState) -> Void
+	) {
+		Defaults.observe(key, options: []) { [weak owner] change in
+			// kvo fires on same-value writes too, and a spurious restart drops the replay buffer
+			guard change.oldValue != change.newValue, let owner else { return }
+			if Thread.isMainThread {
+				MainActor.assumeIsolated { action(owner) }
+			} else {
+				Task { @MainActor in action(owner) }
+			}
+		}.tieToLifetime(of: owner)
+	}
+
+	private func microphoneSettingChanged() {
+		guard Defaults[.recordMicrophoneEnabled] else { return restartCaptureSilently() }
+		guard Self.supportsMicrophoneCapture else {
+			Defaults[.recordMicrophoneEnabled] = false
+			return
+		}
+		Task {
+			do {
+				try await PermissionManager.ensureMicrophoneAccess()
+				permissionState = PermissionManager.currentState()
+				restartCaptureSilently()
+			} catch {
+				AppLog.error(.app, "Microphone access denied:", error)
+				Defaults[.recordMicrophoneEnabled] = false
+			}
+		}
+	}
+
+	private func discordSettingChanged() {
+		let enabled = Defaults[.discordRPCEnabled]
+		Task {
+			await discordRPCClient.setEnabled(enabled)
+			if enabled {
+				publishDiscordPresenceWithRetry(for: discordActivityState)
+				// The poller exits as soon as it observes discordRPCEnabled == false
+				// (see startGamePresenceUpdates), so re-enabling mid-recording must
+				// restart it explicitly or presence stays frozen on the stale game.
+				if isCapturing, discordActivityState.isRecording, gamePresenceTask == nil {
+					startGamePresenceUpdates()
 				}
+			} else {
+				discordPresenceRetryTask?.cancel()
+				discordPresenceRetryTask = nil
 			}
-		}.tieToLifetime(of: self)
-
-		Defaults.observe(.shareGamePresenceEnabled) { [weak self] _ in
-			Task { @MainActor [weak self] in
-				self?.refreshGamePresenceIfRecording()
-			}
-		}.tieToLifetime(of: self)
-
-		Defaults.observe(.shareRobloxExperienceEnabled) { [weak self] _ in
-			Task { @MainActor [weak self] in
-				self?.refreshGamePresenceIfRecording()
-			}
-		}.tieToLifetime(of: self)
+		}
 	}
 
 	func resetToDefaults() {
-		let settings = AppSettings.default
-		let wasAlwaysRecording = alwaysRecordEnabled
-
-		isRestoringSettings = true
-		replayDuration = settings.replayDuration
-		selectedQuality = settings.qualityPreset
-		selectedFrameRate = settings.frameRateOption
-		selectedContainer = settings.container
-		selectedAudioCodec = settings.audioCodec
-		desktopAudioVolume = settings.desktopAudioVolume
-		microphoneVolume = settings.microphoneVolume
-		preferredResolutionID = settings.resolutionID
-		selectedResolution = availableResolutions.first(where: { $0.isNative })
-			?? availableResolutions.first
-		hotkey = settings.hotkey
-		startRecordingHotkey = settings.startRecordingHotkey
-		alwaysRecordEnabled = settings.alwaysRecordEnabled
-		saveFeedbackEnabled = settings.saveFeedbackEnabled
-		saveFeedbackVolume = settings.saveFeedbackVolume
-		saveFeedbackSound = settings.saveFeedbackSound
-		recordingStartFeedbackEnabled = settings.recordingStartFeedbackEnabled
-		recordingStartFeedbackVolume = settings.recordingStartFeedbackVolume
-		recordingStartFeedbackSound = settings.recordingStartFeedbackSound
-		recordingEndFeedbackEnabled = settings.recordingEndFeedbackEnabled
-		recordingEndFeedbackVolume = settings.recordingEndFeedbackVolume
-		recordingEndFeedbackSound = settings.recordingEndFeedbackSound
-		errorFeedbackEnabled = settings.errorFeedbackEnabled
-		errorFeedbackVolume = settings.errorFeedbackVolume
-		errorFeedbackSound = settings.errorFeedbackSound
-		discordRPCEnabled = settings.discordRPCEnabled
-		shareGamePresenceEnabled = settings.shareGamePresenceEnabled
-		shareRobloxExperienceEnabled = settings.shareRobloxExperienceEnabled
-		fileLoggingEnabled = settings.fileLoggingEnabled
-		betaUpdatesEnabled = settings.betaUpdatesEnabled
-		enabledUploadProviderIDs = settings.enabledUploadProviderIDs
-		recordMicrophoneEnabled = settings.recordMicrophoneEnabled
-		recordDesktopAudioEnabled = settings.recordDesktopAudioEnabled
-		captureTargetPromptEnabled = settings.captureTargetPromptEnabled
-		selectedMicrophoneDeviceID = settings.microphoneDeviceID
-		outputDirectoryPath = settings.outputDirectoryPath
-		isRestoringSettings = false
-
-		AppLog.fileLoggingEnabled = fileLoggingEnabled
-		updateGlobalHotkeys()
-		Task { await discordRPCClient.setEnabled(discordRPCEnabled) }
-		if wasAlwaysRecording, !alwaysRecordEnabled, isCapturing {
+		let wasAlwaysRecording = Defaults[.alwaysRecordEnabled]
+		selectedResolution = availableResolutions.first(where: { $0.isNative }) ?? availableResolutions.first
+		AppSettings.resetAll()
+		preferredResolutionID = nil
+		if wasAlwaysRecording, !Defaults[.alwaysRecordEnabled], isCapturing {
 			Task { await stopCaptureAsync() }
-		} else {
-			restartCaptureSilently()
 		}
 	}
 
@@ -563,7 +233,7 @@ final class AppState: ObservableObject {
 	}
 
 	func startAlwaysRecording(isAutomatic: Bool = true) {
-		guard alwaysRecordEnabled else { return }
+		guard Defaults[.alwaysRecordEnabled] else { return }
 		if isDisplayOrSystemAsleep {
 			return
 		}
@@ -571,7 +241,7 @@ final class AppState: ObservableObject {
 	}
 
 	func stopCapture() {
-		guard !alwaysRecordEnabled else { return }
+		guard !Defaults[.alwaysRecordEnabled] else { return }
 		Task { await stopCaptureAsync() }
 	}
 
@@ -581,7 +251,7 @@ final class AppState: ObservableObject {
 
 	func toggleCapture() {
 		if isCapturing {
-			guard !alwaysRecordEnabled else { return }
+			guard !Defaults[.alwaysRecordEnabled] else { return }
 			stopCapture()
 		} else {
 			startCapture(isAutomatic: false)
@@ -629,10 +299,10 @@ final class AppState: ObservableObject {
 	func refreshMicrophones() {
 		let devices = MicrophoneDeviceProvider.availableDevices()
 		availableMicrophones = devices
-		if let selected = selectedMicrophoneDeviceID,
+		if let selected = Defaults[.microphoneDeviceID],
 		   !devices.contains(where: { $0.id == selected })
 		{
-			selectedMicrophoneDeviceID = nil
+			Defaults[.microphoneDeviceID] = nil
 		}
 	}
 
@@ -708,7 +378,7 @@ final class AppState: ObservableObject {
 			let contentFilter: UncheckedSendable<SCContentFilter>?
 			if isAutomatic {
 				contentFilter = lastContentFilter
-			} else if captureTargetPromptEnabled, #available(macOS 14.0, *) {
+			} else if Defaults[.captureTargetPromptEnabled], #available(macOS 14.0, *) {
 				do {
 					contentFilter = try await presentContentPicker()
 					lastContentFilter = contentFilter
@@ -720,22 +390,13 @@ final class AppState: ObservableObject {
 				contentFilter = nil
 			}
 
-			try await captureManager.start(
-				contentFilter: contentFilter,
-				resolution: selectedResolution,
-				quality: selectedQuality,
-				frameRate: selectedFrameRate.framesPerSecond,
-				audioCodec: selectedAudioCodec,
-				recordMicrophoneEnabled: recordMicrophoneEnabled,
-				recordDesktopAudioEnabled: recordDesktopAudioEnabled,
-				microphoneDeviceID: selectedMicrophoneDeviceID
-			)
+			try await startCaptureManager(contentFilter: contentFilter)
 			isCapturing = true
 			automaticRestartFailureCount = 0
 			automaticRetryAttempt = 0
 			updateDiscordActivity(.recording(game: nil, joinURL: nil, artURL: nil))
 			if !isAutomatic {
-				playRecordingStartFeedback()
+				playFeedback(.recordingStart)
 			}
 			automaticCaptureRetryTask?.cancel()
 		} catch {
@@ -767,7 +428,7 @@ final class AppState: ObservableObject {
 				return
 			}
 
-			playErrorFeedback()
+			playFeedback(.error)
 
 			let alert = NSAlert()
 			alert.messageText = "Rewind failed to start capture"
@@ -786,7 +447,7 @@ final class AppState: ObservableObject {
 		await captureManager.stop()
 		isCapturing = false
 		updateDiscordActivity(.idle)
-		playRecordingEndFeedback()
+		playFeedback(.recordingEnd)
 	}
 
 	/// Presents the macOS content picker and returns the chosen filter, boxed so it
@@ -811,6 +472,19 @@ final class AppState: ObservableObject {
 		}
 	}
 
+	private func startCaptureManager(contentFilter: UncheckedSendable<SCContentFilter>?) async throws {
+		try await captureManager.start(
+			contentFilter: contentFilter,
+			resolution: selectedResolution,
+			quality: Defaults[.quality],
+			frameRate: Defaults[.frameRate].framesPerSecond,
+			audioCodec: Defaults[.audioCodec],
+			recordMicrophoneEnabled: Defaults[.recordMicrophoneEnabled],
+			recordDesktopAudioEnabled: Defaults[.recordDesktopAudioEnabled],
+			microphoneDeviceID: Defaults[.microphoneDeviceID]
+		)
+	}
+
 	private func performSilentRestart() async {
 		guard isCapturing, !isDisplayOrSystemAsleep else { return }
 		await captureManager.stop()
@@ -818,20 +492,11 @@ final class AppState: ObservableObject {
 		// stop above was in flight; don't bring capture back in that case.
 		guard isCapturing, !isDisplayOrSystemAsleep else { return }
 		do {
-			try await captureManager.start(
-				contentFilter: lastContentFilter,
-				resolution: selectedResolution,
-				quality: selectedQuality,
-				frameRate: selectedFrameRate.framesPerSecond,
-				audioCodec: selectedAudioCodec,
-				recordMicrophoneEnabled: recordMicrophoneEnabled,
-				recordDesktopAudioEnabled: recordDesktopAudioEnabled,
-				microphoneDeviceID: selectedMicrophoneDeviceID
-			)
+			try await startCaptureManager(contentFilter: lastContentFilter)
 		} catch {
 			isCapturing = false
 			updateDiscordActivity(.idle)
-			playErrorFeedback()
+			playFeedback(.error)
 			AppLog.error(.app, "Silent restart failed:", error)
 		}
 	}
@@ -847,17 +512,19 @@ final class AppState: ObservableObject {
 	private func saveReplayAsync() async {
 		do {
 			let url = try await captureManager.saveReplay(
-				seconds: replayDuration, container: selectedContainer,
-				desktopAudioVolume: desktopAudioVolume, microphoneVolume: microphoneVolume
+				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
+				container: Defaults[.container],
+				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioVolumeRange),
+				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioVolumeRange)
 			)
 			let clipDuration = try await resolvedClipDuration(for: url)
 			let clip = try await clipLibrary.addClip(url: url, duration: clipDuration)
 			lastClip = clip
-			playReplaySavedFeedback()
+			playFeedback(.saved)
 			refreshStorageWarning()
 		} catch {
 			AppLog.error(.app, "Save replay failed:", error)
-			playErrorFeedback()
+			playFeedback(.error)
 		}
 	}
 
@@ -885,7 +552,7 @@ final class AppState: ObservableObject {
 		gamePresenceTask?.cancel()
 		gamePresenceTask = Task { @MainActor [weak self] in
 			while !Task.isCancelled {
-				guard let self, self.isCapturing, self.discordRPCEnabled,
+				guard let self, self.isCapturing, Defaults[.discordRPCEnabled],
 				      self.discordActivityState.isRecording else { return }
 				guard self.discordPresenceConnected else {
 					try? await Task.sleep(nanoseconds: 10_000_000_000)
@@ -893,8 +560,8 @@ final class AppState: ObservableObject {
 				}
 				// Respect the privacy toggle: when game sharing is off, show only a
 				// generic recording status instead of resolving the running game.
-				let presence = self.shareGamePresenceEnabled
-					? await self.gameDetector.currentGame(enrichRoblox: self.shareRobloxExperienceEnabled)
+				let presence = Defaults[.shareGamePresenceEnabled]
+					? await self.gameDetector.currentGame(enrichRoblox: Defaults[.shareRobloxExperienceEnabled])
 					: nil
 				if self.discordActivityState.isRecording {
 					self.updateDiscordActivity(.recording(game: presence?.name, joinURL: presence?.joinURL, artURL: presence?.artURL))
@@ -905,12 +572,12 @@ final class AppState: ObservableObject {
 	}
 
 	private func refreshGamePresenceIfRecording() {
-		guard isCapturing, discordRPCEnabled, discordActivityState.isRecording else { return }
+		guard isCapturing, Defaults[.discordRPCEnabled], discordActivityState.isRecording else { return }
 		startGamePresenceUpdates()
 	}
 
 	private func publishDiscordPresenceWithRetry(for state: DiscordActivityState) {
-		guard discordRPCEnabled else { return }
+		guard Defaults[.discordRPCEnabled] else { return }
 
 		discordPresenceRetryTask?.cancel()
 		discordPresenceRetryTask = Task { @MainActor [weak self] in
@@ -918,7 +585,7 @@ final class AppState: ObservableObject {
 
 			var failedAttempts = 0
 			while !Task.isCancelled {
-				guard self.discordRPCEnabled, self.discordActivityState == state else { return }
+				guard Defaults[.discordRPCEnabled], self.discordActivityState == state else { return }
 				let published = await self.discordRPCClient.publish(state: state)
 				self.discordPresenceConnected = published
 				if published { return }
@@ -929,43 +596,13 @@ final class AppState: ObservableObject {
 		}
 	}
 
-	func playReplaySavedFeedback() {
+	func playFeedback(_ cue: SoundFeedbackController.Cue) {
 		soundFeedback.play(
-			.saved,
-			enabled: saveFeedbackEnabled,
-			volume: saveFeedbackVolume,
-			sound: saveFeedbackSound,
-			defaultSoundName: "save"
-		)
-	}
-
-	func playRecordingStartFeedback() {
-		soundFeedback.play(
-			.recordingStart,
-			enabled: recordingStartFeedbackEnabled,
-			volume: recordingStartFeedbackVolume,
-			sound: recordingStartFeedbackSound,
-			defaultSoundName: "start"
-		)
-	}
-
-	func playRecordingEndFeedback() {
-		soundFeedback.play(
-			.recordingEnd,
-			enabled: recordingEndFeedbackEnabled,
-			volume: recordingEndFeedbackVolume,
-			sound: recordingEndFeedbackSound,
-			defaultSoundName: "end"
-		)
-	}
-
-	func playErrorFeedback() {
-		soundFeedback.play(
-			.error,
-			enabled: errorFeedbackEnabled,
-			volume: errorFeedbackVolume,
-			sound: errorFeedbackSound,
-			defaultSoundName: "error"
+			cue,
+			enabled: Defaults[cue.enabledKey],
+			volume: Defaults[cue.volumeKey],
+			sound: Defaults[cue.soundKey],
+			defaultSoundName: cue.defaultSoundName
 		)
 	}
 
@@ -1015,7 +652,7 @@ final class AppState: ObservableObject {
 		AppLog.info(.app, "System waking up")
 		isAsleep = false
 		automaticRetryAttempt = 0
-		if alwaysRecordEnabled, !isDisplayOrSystemAsleep {
+		if Defaults[.alwaysRecordEnabled], !isDisplayOrSystemAsleep {
 			startCapture(reason: .wake)
 		}
 	}
@@ -1026,8 +663,8 @@ final class AppState: ObservableObject {
 		if isDisplayOrSystemAsleep {
 			return
 		}
-		if !alwaysRecordEnabled {
-			playErrorFeedback()
+		if !Defaults[.alwaysRecordEnabled] {
+			playFeedback(.error)
 		}
 		AppLog.error(.app, "Capture interrupted:", error)
 		scheduleCaptureRetry()
@@ -1052,8 +689,8 @@ final class AppState: ObservableObject {
 
 	private func updateGlobalHotkeys() {
 		hotkeyManager.updateHotkeys(
-			saveReplay: hotkey,
-			recordToggle: startRecordingHotkey
+			saveReplay: Defaults[.hotkey],
+			recordToggle: Defaults[.startRecordingHotkey]
 		)
 	}
 

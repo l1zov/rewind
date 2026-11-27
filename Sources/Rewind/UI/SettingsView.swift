@@ -20,13 +20,13 @@ struct SettingsView: View {
 			CaptureSettingsPane(appState: appState, settingsLocked: settingsLocked)
 				.tabItem { Label("Capture", systemImage: "record.circle") }
 
-			HotkeysSettingsPane(appState: appState, settingsLocked: settingsLocked)
+			HotkeysSettingsPane(settingsLocked: settingsLocked)
 				.tabItem { Label("Hotkeys", systemImage: "keyboard") }
 
 			FeedbackSettingsPane(appState: appState, settingsLocked: settingsLocked)
 				.tabItem { Label("Feedback", systemImage: "speaker.wave.2") }
 
-			IntegrationsSettingsPane(appState: appState, settingsLocked: settingsLocked)
+			IntegrationsSettingsPane(settingsLocked: settingsLocked)
 				.tabItem { Label("Integrations", systemImage: "puzzlepiece.extension") }
 
 			AboutSettingsPane()
@@ -127,6 +127,18 @@ private struct GeneralSettingsPane: View {
 private struct CaptureSettingsPane: View {
 	@ObservedObject var appState: AppState
 	let settingsLocked: Bool
+	@Default(.captureTargetPromptEnabled) private var captureTargetPromptEnabled
+	@Default(.replayDuration) private var replayDuration
+	@Default(.alwaysRecordEnabled) private var alwaysRecordEnabled
+	@Default(.quality) private var quality
+	@Default(.frameRate) private var frameRate
+	@Default(.recordDesktopAudioEnabled) private var recordDesktopAudioEnabled
+	@Default(.desktopAudioVolume) private var desktopAudioVolume
+	@Default(.recordMicrophoneEnabled) private var recordMicrophoneEnabled
+	@Default(.microphoneDeviceID) private var microphoneDeviceID
+	@Default(.microphoneVolume) private var microphoneVolume
+	@Default(.outputDirectoryPath) private var outputDirectoryPath
+	@Default(.container) private var container
 
 	private var replayDurationRange: ClosedRange<Int> {
 		Int(AppSettings.replayDurationRange.lowerBound) ... Int(AppSettings.replayDurationRange.upperBound)
@@ -138,10 +150,10 @@ private struct CaptureSettingsPane: View {
 
 	private var replayDurationSecondsBinding: Binding<Int> {
 		Binding(
-			get: { Int(appState.replayDuration) },
+			get: { Int(replayDuration) },
 			set: { newValue in
 				let clampedValue = min(max(newValue, replayDurationRange.lowerBound), replayDurationRange.upperBound)
-				appState.replayDuration = TimeInterval(clampedValue)
+				replayDuration = TimeInterval(clampedValue)
 			}
 		)
 	}
@@ -150,7 +162,7 @@ private struct CaptureSettingsPane: View {
 		Form {
 			Section("Recording") {
 				LabeledContent {
-					Toggle("", isOn: $appState.captureTargetPromptEnabled)
+					Toggle("", isOn: $captureTargetPromptEnabled)
 						.labelsHidden()
 						.toggleStyle(.switch)
 						.disabled(!AppState.supportsCaptureTargetPrompt)
@@ -169,7 +181,7 @@ private struct CaptureSettingsPane: View {
 						in: replayDurationRange,
 						step: replayDurationStep
 					) {
-						Text(Int(appState.replayDuration).formattedDuration)
+						Text(Int(replayDuration).formattedDuration)
 							.foregroundStyle(.secondary)
 					}
 					.frame(width: 200, alignment: .trailing)
@@ -178,7 +190,7 @@ private struct CaptureSettingsPane: View {
 				}
 
 				LabeledContent {
-					Toggle("", isOn: $appState.alwaysRecordEnabled)
+					Toggle("", isOn: $alwaysRecordEnabled)
 						.labelsHidden()
 						.toggleStyle(.switch)
 				} label: {
@@ -193,7 +205,7 @@ private struct CaptureSettingsPane: View {
 						.frame(width: 200, alignment: .trailing)
 				}
 
-				Picker(selection: $appState.selectedQuality) {
+				Picker(selection: $quality) {
 					ForEach(QualityPreset.presets) { preset in
 						Text(defaultTaggedLabel(preset.label, isDefault: preset.isDefault)).tag(preset)
 					}
@@ -202,7 +214,7 @@ private struct CaptureSettingsPane: View {
 				}
 				.pickerStyle(.menu)
 
-				Picker(selection: $appState.selectedFrameRate) {
+				Picker(selection: $frameRate) {
 					ForEach(CaptureFrameRate.options) { option in
 						Text(defaultTaggedLabel(option.label, isDefault: option.isDefault)).tag(option)
 					}
@@ -215,22 +227,22 @@ private struct CaptureSettingsPane: View {
 
 			Section("Audio") {
 				LabeledContent {
-					Toggle("", isOn: $appState.recordDesktopAudioEnabled)
+					Toggle("", isOn: $recordDesktopAudioEnabled)
 						.labelsHidden()
 						.toggleStyle(.switch)
 				} label: {
 					HelpLabel("Record desktop audio", help: "Captures system/app audio playing on your Mac.")
 				}
 
-				if appState.recordDesktopAudioEnabled {
+				if recordDesktopAudioEnabled {
 					audioVolumeRow(
 						title: "Desktop volume",
 						help: "How loud desktop audio is in saved clips.",
-						value: $appState.desktopAudioVolume)
+						value: $desktopAudioVolume)
 				}
 
 				LabeledContent {
-					Toggle("", isOn: $appState.recordMicrophoneEnabled)
+					Toggle("", isOn: $recordMicrophoneEnabled)
 						.labelsHidden()
 						.toggleStyle(.switch)
 						.disabled(!AppState.supportsMicrophoneCapture)
@@ -244,7 +256,7 @@ private struct CaptureSettingsPane: View {
 				}
 
 				if AppState.supportsMicrophoneCapture {
-					Picker(selection: $appState.selectedMicrophoneDeviceID) {
+					Picker(selection: $microphoneDeviceID) {
 						Text("System Default").tag(String?.none)
 						ForEach(appState.availableMicrophones) { device in
 							Text(device.name).tag(Optional(device.id))
@@ -253,13 +265,13 @@ private struct CaptureSettingsPane: View {
 						HelpLabel("Microphone", help: "Which microphone to capture. System Default follows your Mac's input device.")
 					}
 					.pickerStyle(.menu)
-					.disabled(!appState.recordMicrophoneEnabled)
+					.disabled(!recordMicrophoneEnabled)
 
-					if appState.recordMicrophoneEnabled {
+					if recordMicrophoneEnabled {
 						audioVolumeRow(
 							title: "Microphone volume",
 							help: "How loud your microphone is in saved clips.",
-							value: $appState.microphoneVolume)
+							value: $microphoneVolume)
 					}
 				}
 			}
@@ -268,7 +280,7 @@ private struct CaptureSettingsPane: View {
 			Section("Output") {
 				LabeledContent("Save location") {
 					HStack(spacing: 8) {
-						Text(appState.outputDirectoryPath ?? "Movies/Rewind")
+						Text(outputDirectoryPath ?? "Movies/Rewind")
 							.lineLimit(1)
 							.truncationMode(.middle)
 							.foregroundStyle(.secondary)
@@ -280,14 +292,14 @@ private struct CaptureSettingsPane: View {
 							panel.canChooseDirectories = true
 							panel.canCreateDirectories = true
 							if panel.runModal() == .OK, let url = panel.url {
-								appState.outputDirectoryPath = url.path
+								outputDirectoryPath = url.path
 							}
 						}
 						.controlSize(.small)
 					}
 				}
 
-				Picker(selection: $appState.selectedContainer) {
+				Picker(selection: $container) {
 					ForEach(CaptureContainer.options) { option in
 						Text(defaultTaggedLabel(option.label, isDefault: option.isDefault)).tag(option)
 					}
@@ -346,14 +358,15 @@ private struct CaptureSettingsPane: View {
 }
 
 private struct HotkeysSettingsPane: View {
-	@ObservedObject var appState: AppState
 	let settingsLocked: Bool
+	@Default(.hotkey) private var hotkey
+	@Default(.startRecordingHotkey) private var startRecordingHotkey
 
 	var body: some View {
 		Form {
 			Section {
-				HotkeyRecorderRow(title: "Start/Stop recording", hotkey: $appState.startRecordingHotkey)
-				HotkeyRecorderRow(title: "Save last clip", hotkey: $appState.hotkey)
+				HotkeyRecorderRow(title: "Start/Stop recording", hotkey: $startRecordingHotkey)
+				HotkeyRecorderRow(title: "Save last clip", hotkey: $hotkey)
 			} header: {
 				Text("Shortcuts")
 			} footer: {
@@ -368,14 +381,24 @@ private struct HotkeysSettingsPane: View {
 private struct FeedbackSection: View {
 	let title: String
 	let toggleLabel: String
-	@Binding var enabled: Bool
-	@Binding var sound: FeedbackSound
-	@Binding var volume: Double
+	@Default private var enabled: Bool
+	@Default private var sound: FeedbackSound
+	@Default private var volume: Double
 	let settingsLocked: Bool
 	let onPlay: () -> Void
 
+	init(title: String, toggleLabel: String, cue: SoundFeedbackController.Cue, settingsLocked: Bool, onPlay: @escaping () -> Void) {
+		self.title = title
+		self.toggleLabel = toggleLabel
+		_enabled = Default(cue.enabledKey)
+		_sound = Default(cue.soundKey)
+		_volume = Default(cue.volumeKey)
+		self.settingsLocked = settingsLocked
+		self.onPlay = onPlay
+	}
+
 	private var feedbackVolumeRange: ClosedRange<Int> {
-		Int(AppSettings.saveFeedbackVolumeRange.lowerBound) ... Int(AppSettings.saveFeedbackVolumeRange.upperBound)
+		Int(AppSettings.feedbackVolumeRange.lowerBound) ... Int(AppSettings.feedbackVolumeRange.upperBound)
 	}
 
 	private var volumeBinding: Binding<Int> {
@@ -433,47 +456,22 @@ private struct FeedbackSettingsPane: View {
 
 	var body: some View {
 		Form {
-			FeedbackSection(
-				title: "Save Feedback",
-				toggleLabel: "Enable save feedback",
-				enabled: $appState.saveFeedbackEnabled,
-				sound: $appState.saveFeedbackSound,
-				volume: $appState.saveFeedbackVolume,
-				settingsLocked: settingsLocked,
-				onPlay: { appState.playReplaySavedFeedback() }
-			)
-
-			FeedbackSection(
-				title: "Recording Start Feedback",
-				toggleLabel: "Enable start feedback",
-				enabled: $appState.recordingStartFeedbackEnabled,
-				sound: $appState.recordingStartFeedbackSound,
-				volume: $appState.recordingStartFeedbackVolume,
-				settingsLocked: settingsLocked,
-				onPlay: { appState.playRecordingStartFeedback() }
-			)
-
-			FeedbackSection(
-				title: "Recording End Feedback",
-				toggleLabel: "Enable end feedback",
-				enabled: $appState.recordingEndFeedbackEnabled,
-				sound: $appState.recordingEndFeedbackSound,
-				volume: $appState.recordingEndFeedbackVolume,
-				settingsLocked: settingsLocked,
-				onPlay: { appState.playRecordingEndFeedback() }
-			)
-
-			FeedbackSection(
-				title: "Error Feedback",
-				toggleLabel: "Enable error feedback",
-				enabled: $appState.errorFeedbackEnabled,
-				sound: $appState.errorFeedbackSound,
-				volume: $appState.errorFeedbackVolume,
-				settingsLocked: settingsLocked,
-				onPlay: { appState.playErrorFeedback() }
-			)
+			section("Save Feedback", toggle: "Enable save feedback", cue: .saved)
+			section("Recording Start Feedback", toggle: "Enable start feedback", cue: .recordingStart)
+			section("Recording End Feedback", toggle: "Enable end feedback", cue: .recordingEnd)
+			section("Error Feedback", toggle: "Enable error feedback", cue: .error)
 		}
 		.formStyle(.grouped)
+	}
+
+	private func section(_ title: String, toggle: String, cue: SoundFeedbackController.Cue) -> FeedbackSection {
+		FeedbackSection(
+			title: title,
+			toggleLabel: toggle,
+			cue: cue,
+			settingsLocked: settingsLocked,
+			onPlay: { appState.playFeedback(cue) }
+		)
 	}
 }
 
@@ -500,8 +498,8 @@ private struct WindowAccessor: NSViewRepresentable {
 }
 
 private struct IntegrationsSettingsPane: View {
-	@ObservedObject var appState: AppState
 	let settingsLocked: Bool
+	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
 	@Default(.discordRPCEnabled) var discordRPCEnabled
 	@Default(.shareGamePresenceEnabled) var shareGamePresenceEnabled
 	@Default(.shareRobloxExperienceEnabled) var shareRobloxExperienceEnabled
@@ -541,8 +539,11 @@ private struct IntegrationsSettingsPane: View {
 
 	private func uploadProviderBinding(for provider: ClipUploadProvider) -> Binding<Bool> {
 		Binding(
-			get: { appState.isUploadProviderEnabled(provider) },
-			set: { appState.setUploadProvider(provider, enabled: $0) }
+			get: { enabledUploadProviderIDs.contains(provider.id) },
+			set: { enabled in
+				enabledUploadProviderIDs.removeAll { $0 == provider.id }
+				if enabled { enabledUploadProviderIDs.append(provider.id) }
+			}
 		)
 	}
 }

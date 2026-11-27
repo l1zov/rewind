@@ -128,57 +128,6 @@ final class ClipUploadTests: XCTestCase {
 		XCTAssertTrue(name.hasSuffix(".mp4"))
 	}
 
-	// - Settings migration ---
-
-	private func decodeSettings(_ json: String) throws -> AppSettings {
-		try JSONDecoder().decode(AppSettings.self, from: Data(json.utf8))
-	}
-
-	private let minimalSettings = #""replayDuration":30,"hotkey":{"keyCode":1,"modifiers":256}"#
-
-	func testLegacyBooleansMigrateOntoTheProviderList() throws {
-		let settings = try decodeSettings(
-			"{\(minimalSettings),\"catboxEnabled\":true,\"litterboxEnabled\":true}"
-		)
-		XCTAssertEqual(
-			settings.enabledUploadProviderIDs,
-			[ClipUploadProvider.catboxID, ClipUploadProvider.litterboxID]
-		)
-	}
-
-	func testLegacyBooleansSetToFalseMigrateToAnEmptyList() throws {
-		let settings = try decodeSettings(
-			"{\(minimalSettings),\"catboxEnabled\":false,\"litterboxEnabled\":false}"
-		)
-		XCTAssertEqual(settings.enabledUploadProviderIDs, [])
-	}
-
-	func testProviderListWinsOverLegacyBooleans() throws {
-		let settings = try decodeSettings(
-			"{\(minimalSettings),\"catboxEnabled\":true,\"enabledUploadProviderIDs\":[\"uguu\"]}"
-		)
-		XCTAssertEqual(settings.enabledUploadProviderIDs, ["uguu"])
-	}
-
-	func testDuplicateProviderIDsAreCollapsed() throws {
-		let settings = try decodeSettings(
-			"{\(minimalSettings),\"enabledUploadProviderIDs\":[\"uguu\",\"uguu\",\"catbox\"]}"
-		)
-		XCTAssertEqual(settings.enabledUploadProviderIDs, ["uguu", "catbox"])
-	}
-
-	func testUnknownProviderIDsSurviveARoundTrip() throws {
-		// A host added by a newer build shouldn't be silently dropped on downgrade.
-		let settings = try decodeSettings(
-			"{\(minimalSettings),\"enabledUploadProviderIDs\":[\"from-the-future\"]}"
-		)
-		XCTAssertEqual(settings.enabledUploadProviderIDs, ["from-the-future"])
-
-		let reencoded = try JSONEncoder().encode(settings)
-		let reloaded = try JSONDecoder().decode(AppSettings.self, from: reencoded)
-		XCTAssertEqual(reloaded.enabledUploadProviderIDs, ["from-the-future"])
-	}
-
 	func testFailedStagingDoesNotLeakMultipartBody() async throws {
 		let folder = FileManager.default.temporaryDirectory
 			.appendingPathComponent("ClipUploadTests-\(UUID().uuidString)", isDirectory: true)

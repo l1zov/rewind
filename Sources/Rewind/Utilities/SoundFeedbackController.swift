@@ -6,11 +6,20 @@ import AppKit
 /// play when running from a dev build outside an app bundle.
 @MainActor
 final class SoundFeedbackController {
-    enum Cue: Hashable {
+    enum Cue: Hashable, CaseIterable {
         case saved
         case recordingStart
         case recordingEnd
         case error
+
+        var defaultSoundName: String {
+            switch self {
+            case .saved: "save"
+            case .recordingStart: "start"
+            case .recordingEnd: "end"
+            case .error: "error"
+            }
+        }
     }
 
     private var cache: [Cue: (primary: NSSound, boost: NSSound?)] = [:]

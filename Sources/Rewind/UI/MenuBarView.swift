@@ -1,21 +1,29 @@
 import AppKit
+import Defaults
 import SwiftUI
 
 struct MenuBarView: View {
 	@ObservedObject var appState: AppState
+	@Default(.replayDuration) private var replayDuration
+	@Default(.quality) private var quality
+	@Default(.recordMicrophoneEnabled) private var recordMicrophoneEnabled
+	@Default(.microphoneDeviceID) private var microphoneDeviceID
+	@Default(.alwaysRecordEnabled) private var alwaysRecordEnabled
+	@Default(.hotkey) private var hotkey
+	@Default(.startRecordingHotkey) private var startRecordingHotkey
 
 	var body: some View {
 		Button(recordingButtonTitle) {
 			appState.toggleCapture()
 		}
 		.disabled(recordingButtonDisabled)
-		.applyHotkey(appState.startRecordingHotkey)
+		.applyHotkey(startRecordingHotkey)
 
-		Button("Save Last \(Int(appState.replayDuration).formattedDuration)") {
+		Button("Save Last \(Int(replayDuration).formattedDuration)") {
 			appState.saveReplay()
 		}
 		.disabled(!appState.isCapturing)
-		.applyHotkey(appState.hotkey)
+		.applyHotkey(hotkey)
 
 		Divider()
 
@@ -39,11 +47,11 @@ struct MenuBarView: View {
 					duration.formattedDuration,
 					isOn: Binding(
 						get: {
-							Int(appState.replayDuration) == duration
+							Int(replayDuration) == duration
 						},
 						set: { isEnabled in
 							if isEnabled {
-								appState.replayDuration = TimeInterval(duration)
+								replayDuration = TimeInterval(duration)
 							}
 						}
 					)
@@ -64,11 +72,11 @@ struct MenuBarView: View {
 					preset.label,
 					isOn: Binding(
 						get: {
-							appState.selectedQuality.id == preset.id
+							quality.id == preset.id
 						},
 						set: { isEnabled in
 							if isEnabled {
-								appState.selectedQuality = preset
+								quality = preset
 							}
 						}
 					)
@@ -107,7 +115,7 @@ struct MenuBarView: View {
 
 	private var replayDurationOptions: [Int] {
 		var durations = AppSettings.replayDurationQuickOptions
-		let currentDuration = Int(appState.replayDuration)
+		let currentDuration = Int(replayDuration)
 		if !durations.contains(currentDuration) {
 			durations.append(currentDuration)
 			durations.sort()
@@ -116,14 +124,14 @@ struct MenuBarView: View {
 	}
 
 	private var recordingButtonTitle: String {
-		if appState.alwaysRecordEnabled {
+		if alwaysRecordEnabled {
 			return appState.isCapturing ? "Recording (Always)" : "Start Recording"
 		}
 		return appState.isCapturing ? "Stop Recording" : "Start Recording"
 	}
 
 	private var recordingButtonDisabled: Bool {
-		appState.alwaysRecordEnabled && appState.isCapturing
+		alwaysRecordEnabled && appState.isCapturing
 	}
 
 	@ViewBuilder
@@ -131,10 +139,10 @@ struct MenuBarView: View {
 		Toggle(
 			"None",
 			isOn: Binding(
-				get: { !appState.recordMicrophoneEnabled },
+				get: { !recordMicrophoneEnabled },
 				set: { isEnabled in
 					if isEnabled {
-						appState.recordMicrophoneEnabled = false
+						recordMicrophoneEnabled = false
 					}
 				}
 			)
@@ -155,13 +163,13 @@ struct MenuBarView: View {
 	private func microphoneSelection(_ deviceID: String?) -> Binding<Bool> {
 		Binding(
 			get: {
-				appState.recordMicrophoneEnabled
-					&& appState.selectedMicrophoneDeviceID == deviceID
+				recordMicrophoneEnabled
+					&& microphoneDeviceID == deviceID
 			},
 			set: { isEnabled in
 				if isEnabled {
-					appState.selectedMicrophoneDeviceID = deviceID
-					appState.recordMicrophoneEnabled = true
+					microphoneDeviceID = deviceID
+					recordMicrophoneEnabled = true
 				}
 			}
 		)
