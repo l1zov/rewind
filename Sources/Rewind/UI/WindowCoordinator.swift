@@ -5,16 +5,12 @@ final class WindowCoordinator {
 	private let onboardingWindowController: OnboardingWindowController
 	private let lowStorageWarningWindowController: LowStorageWarningWindowController
 
-	var shouldShowOnboarding: Bool {
-		onboardingWindowController.shouldShow
-	}
-
 	init() {
 		onboardingWindowController = OnboardingWindowController()
 		lowStorageWarningWindowController = LowStorageWarningWindowController()
 	}
 
-	func showOnboardingIfNeeded(onDismiss: (() -> Void)? = nil) {
+	func showOnboardingIfNeeded(onDismiss: (() -> Void)? = nil) -> Bool {
 		onboardingWindowController.showIfNeeded(onDismiss: onDismiss)
 	}
 

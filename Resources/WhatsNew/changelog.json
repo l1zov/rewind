@@ -1,0 +1,22 @@
+[
+	{
+		"version": "1.1.0",
+		"entries": [
+			{
+				"title": "Mic and Desktop Audio, One Track",
+				"description": "Clips now mix your microphone and game audio into a single track, so everyone hears both. Balance them with the new Desktop and Microphone volume sliders in Settings.",
+				"image": "whatsnew-audio"
+			},
+			{
+				"title": "Smoother Recording",
+				"description": "Rewind does less work per frame, keeps clips in sync at high frame rates, and cleans up leftover recording files on launch.",
+				"image": "whatsnew-performance"
+			},
+			{
+				"title": "No More Analytics",
+				"description": "Rewind no longer sends any usage data. Logs stay on your Mac, and you can still share them from Settings → General when reporting a bug.",
+				"image": "whatsnew-privacy"
+			}
+		]
+	}
+]

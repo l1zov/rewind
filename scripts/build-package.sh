@@ -154,6 +154,10 @@ if [[ -d "${PROJECT_ROOT}/Resources/Tour" ]]; then
   cp -R "${PROJECT_ROOT}/Resources/Tour/" "${RESOURCES_DIR}/"
 fi
 
+if [[ -d "${PROJECT_ROOT}/Resources/WhatsNew" ]]; then
+  cp -R "${PROJECT_ROOT}/Resources/WhatsNew/" "${RESOURCES_DIR}/"
+fi
+
 cat > "${CONTENTS_DIR}/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

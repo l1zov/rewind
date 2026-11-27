@@ -32,11 +32,10 @@ final class AppLifecycleController: NSObject {
 		observeApplicationState()
 		observeWindowState()
 
-		if windowCoordinator?.shouldShowOnboarding == true {
-			windowCoordinator?.showOnboardingIfNeeded(onDismiss: { [weak self] in
-				self?.appState.startAlwaysRecording()
-			})
-		} else {
+		let presentedTour = windowCoordinator?.showOnboardingIfNeeded(onDismiss: { [weak self] in
+			self?.appState.startAlwaysRecording()
+		}) ?? false
+		if !presentedTour {
 			NSApp.setActivationPolicy(.accessory)
 			appState.startAlwaysRecording()
 		}
