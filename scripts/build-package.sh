@@ -119,14 +119,24 @@ for path in "${DIST_DIR}"/*; do
 done
 shopt -u dotglob nullglob
 
-echo "Building ${APP_NAME} in release mode..."
-swift build -c release --package-path "${PROJECT_ROOT}" --product "${APP_NAME}" --arch arm64 --arch x86_64
+SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
+SDK_BUILD="$(xcrun --sdk macosx --show-sdk-build-version)"
+SWIFT_BUILD_ARGS=(-c release --package-path "${PROJECT_ROOT}" --arch arm64 --arch x86_64)
 
-BIN_DIR="$(swift build -c release --package-path "${PROJECT_ROOT}" --show-bin-path --arch arm64 --arch x86_64)"
+echo "Building ${APP_NAME} in release mode against macOS ${SDK_VERSION} SDK (${SDK_BUILD})..."
+swift build "${SWIFT_BUILD_ARGS[@]}" --product "${APP_NAME}"
+
+BIN_DIR="$(swift build "${SWIFT_BUILD_ARGS[@]}" --show-bin-path)"
 EXECUTABLE_PATH="${BIN_DIR}/${APP_NAME}"
 
 if [[ ! -x "${EXECUTABLE_PATH}" ]]; then
   echo "built executable not found at ${EXECUTABLE_PATH}" >&2
+  exit 1
+fi
+
+LINKED_SDKS="$(otool -l "${EXECUTABLE_PATH}" | awk '$1 == "sdk" { print $2 }' | sort -u)"
+if [[ "${LINKED_SDKS}" != "${SDK_VERSION}" ]]; then
+  echo "${APP_NAME} records SDK '${LINKED_SDKS//$'\n'/, }', expected ${SDK_VERSION}" >&2
   exit 1
 fi
 
@@ -182,15 +192,15 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <key>DTCompiler</key>
   <string>com.apple.compilers.llvm.clang.1_0</string>
   <key>DTPlatformBuild</key>
-  <string>24A335</string>
+  <string>${SDK_BUILD}</string>
   <key>DTPlatformName</key>
   <string>macosx</string>
   <key>DTPlatformVersion</key>
-  <string>16.0</string>
+  <string>${SDK_VERSION}</string>
   <key>DTSDKBuild</key>
-  <string>24A335</string>
+  <string>${SDK_BUILD}</string>
   <key>DTSDKName</key>
-  <string>macosx16.0</string>
+  <string>macosx${SDK_VERSION}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>NSPrincipalClass</key>

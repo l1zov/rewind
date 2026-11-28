@@ -14,7 +14,7 @@ on:
 jobs:
   build:
     name: Build
-    runs-on: macos-15
+    runs-on: xcode-27
 
     steps:
       - name: Checkout
