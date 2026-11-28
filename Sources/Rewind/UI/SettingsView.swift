@@ -237,7 +237,7 @@ private struct CaptureSettingsPane: View {
 				if recordDesktopAudioEnabled {
 					audioVolumeRow(
 						title: "Desktop volume",
-						help: "How loud desktop audio is in saved clips.",
+						help: "How loud desktop audio is in saved clips. Above 100% boosts it.",
 						value: $desktopAudioVolume)
 				}
 
@@ -270,7 +270,7 @@ private struct CaptureSettingsPane: View {
 					if recordMicrophoneEnabled {
 						audioVolumeRow(
 							title: "Microphone volume",
-							help: "How loud your microphone is in saved clips.",
+							help: "How loud your microphone is in saved clips. Above 100% boosts it.",
 							value: $microphoneVolume)
 					}
 				}
@@ -316,7 +316,7 @@ private struct CaptureSettingsPane: View {
 	private func audioVolumeRow(title: String, help: String, value: Binding<Double>) -> some View {
 		LabeledContent {
 			HStack(spacing: 8) {
-				Slider(value: value, in: AppSettings.audioVolumeRange)
+				Slider(value: value, in: AppSettings.audioGainRange, step: 0.05)
 					.frame(width: 150)
 				Text("\(Int((value.wrappedValue * 100).rounded()))%")
 					.monospacedDigit()

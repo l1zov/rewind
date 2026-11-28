@@ -37,16 +37,26 @@ struct ExportAudioMix: Equatable {
 		roles.isEmpty || roles.count == trackCount ? self : .unity
 	}
 
-	func volume(forTrack index: Int) -> Float {
+	func gain(forTrack index: Int) -> Float {
 		guard roles.indices.contains(index) else { return 1 }
 		let volume = roles[index] == .desktop ? desktopVolume : microphoneVolume
-		return Float(min(max(volume, 0), 1))
+		return Float(volume.clamped(to: AppSettings.audioGainRange))
+	}
+
+	/// Applied to the mixed PCM, since `AVAudioMix` volumes can't go above 1.
+	var outputGain: Float {
+		roles.indices.map(gain(forTrack:)).reduce(1, max)
+	}
+
+	/// The `AVAudioMix` volume for a track; times `outputGain` it gives the track's gain.
+	func volume(forTrack index: Int) -> Float {
+		gain(forTrack: index) / outputGain
 	}
 
 	/// Mixing is needed to fold several tracks into one, or to change the level of a
 	/// single one. A lone track at full volume is left untouched (no audio re-encode).
 	func needsMixdown(trackCount: Int) -> Bool {
 		if trackCount > 1 { return true }
-		return trackCount == 1 && volume(forTrack: 0) != 1
+		return trackCount == 1 && gain(forTrack: 0) != 1
 	}
 }

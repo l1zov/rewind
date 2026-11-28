@@ -245,7 +245,8 @@ struct ReplayExporter {
         async let videoDone: Void = Self.pump(
             output: videoOutput, into: videoInput, writer: writer, label: "rewind.export.video")
         async let audioDone: Void = Self.pump(
-            output: audioOutput, into: audioInput, writer: writer, label: "rewind.export.audio")
+            output: audioOutput, into: audioInput, writer: writer, label: "rewind.export.audio",
+            gain: audioMix.outputGain)
         _ = await (videoDone, audioDone)
 
         if reader.status == .failed {
@@ -274,7 +275,8 @@ struct ReplayExporter {
     /// Feeds every sample from `output` into `input`, then marks the input finished.
     private static func pump(
         output: AVAssetReaderOutput, into input: AVAssetWriterInput, writer: AVAssetWriter,
-        label: String
+        label: String,
+        gain: Float = 1
     ) async {
         let queue = DispatchQueue(label: label)
         let pair = UncheckedSendable((output, input, writer))
@@ -286,7 +288,9 @@ struct ReplayExporter {
                     // Stop as soon as the writer has failed or been cancelled (by the other
                     // input's pump, say) so neither loop waits on a dead writer.
                     guard writer.status == .writing,
-                          let sample = output.copyNextSampleBuffer(), input.append(sample)
+                          let sample = output.copyNextSampleBuffer(),
+                          gain == 1 || applyGain(gain, to: sample),
+                          input.append(sample)
                     else {
                         input.markAsFinished()
                         if finished.exchange(true) == false { continuation.resume() }
@@ -295,6 +299,29 @@ struct ReplayExporter {
                 }
             }
         }
+    }
+
+    /// Scales the float PCM in place, hard-clipping at full scale.
+    private static func applyGain(_ gain: Float, to sample: CMSampleBuffer) -> Bool {
+        guard let block = CMSampleBufferGetDataBuffer(sample) else { return false }
+        let total = CMBlockBufferGetDataLength(block)
+        var offset = 0
+        while offset < total {
+            var length = 0
+            var pointer: UnsafeMutablePointer<Int8>?
+            guard CMBlockBufferGetDataPointer(
+                block, atOffset: offset, lengthAtOffsetOut: &length, totalLengthOut: nil,
+                dataPointerOut: &pointer) == kCMBlockBufferNoErr,
+                let pointer, length > 0
+            else { return false }
+            pointer.withMemoryRebound(to: Float.self, capacity: length / 4) { floats in
+                for i in 0 ..< length / 4 {
+                    floats[i] = (floats[i] * gain).clamped(to: -1 ... 1)
+                }
+            }
+            offset += length
+        }
+        return true
     }
 }
 

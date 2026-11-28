@@ -457,8 +457,8 @@ final class AppState: ObservableObject {
 			let url = try await captureManager.saveReplay(
 				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
 				container: Defaults[.container],
-				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioVolumeRange),
-				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioVolumeRange)
+				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioGainRange),
+				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioGainRange)
 			)
 			let clipDuration = try await resolvedClipDuration(for: url)
 			let clip = try await clipLibrary.addClip(url: url, duration: clipDuration)

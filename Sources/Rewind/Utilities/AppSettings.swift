@@ -9,6 +9,7 @@ enum AppSettings {
 	static let replayDurationQuickOptions = [15, 30, 45, 60, 90, 120, 180, 240, 300]
 	static let feedbackVolumeRange: ClosedRange<Double> = 1 ... 100
 	static let audioVolumeRange: ClosedRange<Double> = 0 ... 1
+	static let audioGainRange: ClosedRange<Double> = 0 ... 2
 
 	// own suite so reset clears every setting without a key list. named per bundle so
 	// tests and `swift run` never touch the installed app's settings

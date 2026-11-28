@@ -242,6 +242,41 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		XCTAssertEqual(halfLevel / fullLevel, 0.5, accuracy: 0.08)
 	}
 
+	func testBoostRaisesOnlyTheBoostedSource() async throws {
+		let directory = try makeTempDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let segment = try await makeSegment(in: directory, desktopAmplitude: 0.2, micAmplitude: 0.2)
+
+		let micOnly = try await ReplayExporter().export(
+			segments: [segment], seconds: 4, container: .mp4,
+			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0, microphoneVolume: 1))
+		defer { try? FileManager.default.removeItem(at: micOnly) }
+		let micBoosted = try await ReplayExporter().export(
+			segments: [segment], seconds: 4, container: .mp4,
+			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0, microphoneVolume: 2))
+		defer { try? FileManager.default.removeItem(at: micBoosted) }
+
+		let unityLevel = try await rms(of: micOnly)
+		let boostedLevel = try await rms(of: micBoosted)
+		XCTAssertEqual(boostedLevel / unityLevel, 2, accuracy: 0.2)
+	}
+
+	func testBoostedLoneTrackClipsAtFullScale() async throws {
+		let directory = try makeTempDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let segment = try await makeSegment(in: directory, desktopAmplitude: 0.9, micAmplitude: nil)
+
+		let boosted = try await ReplayExporter().export(
+			segments: [segment], seconds: 4, container: .mp4,
+			audioMix: ExportAudioMix(roles: [.desktop], desktopVolume: 2, microphoneVolume: 1))
+		defer { try? FileManager.default.removeItem(at: boosted) }
+
+		// a sine clipped to a square wave has rms 1; an unclipped 1.8 amplitude would be 1.27
+		let level = try await rms(of: boosted)
+		XCTAssertLessThan(level, 1.05)
+		XCTAssertGreaterThan(level, 0.8)
+	}
+
 	func testBothPathsProduceAStreamableFile() async throws {
 		let directory = try makeTempDirectory()
 		defer { try? FileManager.default.removeItem(at: directory) }

@@ -16,10 +16,19 @@ final class ExportAudioMixTests: XCTestCase {
 		XCTAssertEqual(mix.volume(forTrack: 2), 1, "Unknown tracks stay at unity")
 	}
 
-	func testVolumeIsClamped() {
+	func testGainIsClampedToTheBoostRange() {
 		let mix = ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 3, microphoneVolume: -1)
-		XCTAssertEqual(mix.volume(forTrack: 0), 1)
-		XCTAssertEqual(mix.volume(forTrack: 1), 0)
+		XCTAssertEqual(mix.gain(forTrack: 0), 2)
+		XCTAssertEqual(mix.gain(forTrack: 1), 0)
+	}
+
+	func testBoostMovesIntoOutputGainSoMixVolumesStayWithinOne() {
+		let mix = ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0.5, microphoneVolume: 1.6)
+		XCTAssertEqual(mix.outputGain, 1.6)
+		XCTAssertEqual(mix.volume(forTrack: 0) * mix.outputGain, 0.5, accuracy: 0.0001)
+		XCTAssertEqual(mix.volume(forTrack: 1), 1)
+		XCTAssertEqual(ExportAudioMix(roles: [.desktop], desktopVolume: 0.5, microphoneVolume: 2).outputGain, 1,
+			"An unrecorded source's boost doesn't count")
 	}
 
 	func testMixdownIsNeededForMultipleTracksOrAChangedLevel() {
@@ -29,6 +38,8 @@ final class ExportAudioMixTests: XCTestCase {
 
 		let quieter = ExportAudioMix(roles: [.desktop], desktopVolume: 0.5, microphoneVolume: 1)
 		XCTAssertTrue(quieter.needsMixdown(trackCount: 1))
+		let louder = ExportAudioMix(roles: [.desktop], desktopVolume: 1.5, microphoneVolume: 1)
+		XCTAssertTrue(louder.needsMixdown(trackCount: 1))
 		let micOnly = ExportAudioMix(roles: [.microphone], desktopVolume: 0.1, microphoneVolume: 1)
 		XCTAssertFalse(micOnly.needsMixdown(trackCount: 1), "Desktop level is irrelevant when only the mic is recorded")
 	}
