@@ -19,7 +19,7 @@ final class SleepWakeTests: XCTestCase {
 		let appState = AppState()
 		appState.handleSleep()
 
-		appState.startAlwaysRecording(isAutomatic: true)
+		appState.startAlwaysRecording()
 		XCTAssertFalse(appState.isCapturing)
 	}
 }

@@ -70,23 +70,11 @@ final class AppState: ObservableObject {
 	private var discordPresenceRetryTask: Task<Void, Never>?
 	private let gameDetector: GamePresenceDetector
 	private var gamePresenceTask: Task<Void, Never>?
-	private var automaticCaptureRetryTask: Task<Void, Never>?
+	private var captureSupervisor: CaptureSupervisor!
+	private var isPreparingManualStart = false
 	/// Keeps the system content picker alive while it is presented (it is only an
 	/// observer, so it must be retained). Created lazily on macOS 14+.
 	private var contentPicker: Any?
-	/// The most recent content selection, reused for silent restarts and automatic
-	/// retries so the user is not re-prompted mid-session.
-	private var lastContentFilter: UncheckedSendable<SCContentFilter>?
-	/// Consecutive automatic-restart failures with the current `lastContentFilter`.
-	/// If the picked window/app/display has gone away, every retry fails identically
-	/// forever; once this crosses the threshold we drop the stale filter so the next
-	/// attempt falls back to full-display capture instead of looping forever.
-	private var automaticRestartFailureCount = 0
-	/// Consecutive failed automatic starts, for retry backoff. Unlike
-	/// `automaticRestartFailureCount` it is not reset by the full-display fallback.
-	private var automaticRetryAttempt = 0
-	private let silentRestartCoalescer = RestartCoalescer()
-	private static let maxAutomaticRestartFailuresBeforeFallback = 3
 	private var awaitingScreenGrant = false
 	private var screenGrantPollTask: Task<Void, Never>?
 	private var preferredResolutionID: String?
@@ -98,13 +86,31 @@ final class AppState: ObservableObject {
 		captureManager: CaptureManager = CaptureManager(),
 		clipLibrary: ClipLibrary = ClipLibrary(),
 		discordRPCClient: DiscordRPCClient = DiscordRPCClient(),
-		hotkeyManager: GlobalHotkeyManager = .shared
+		hotkeyManager: GlobalHotkeyManager = .shared,
+		retryDelay: @escaping (Int) -> TimeInterval = CaptureRetryPolicy.delay(forAttempt:)
 	) {
 		self.captureManager = captureManager
 		self.clipLibrary = clipLibrary
 		self.discordRPCClient = discordRPCClient
 		self.hotkeyManager = hotkeyManager
 		gameDetector = GamePresenceDetector()
+		captureSupervisor = CaptureSupervisor(
+			operations: .init(
+				start: { [weak self] filter in
+					try await PermissionManager.ensureScreenAccess(prompt: false)
+					try await self?.startCaptureManager(contentFilter: filter)
+				},
+				stop: { await captureManager.stop() },
+				isRunning: { await captureManager.isCaptureRunning() }
+			),
+			retryDelay: retryDelay
+		)
+		captureSupervisor.onRunningChanged = { [weak self] running in
+			self?.captureRunningChanged(running)
+		}
+		captureSupervisor.onEvent = { [weak self] event in
+			self?.handleCaptureEvent(event)
+		}
 
 		clipLibrary.objectWillChange.sink { [weak self] _ in
 			self?.objectWillChange.send()
@@ -143,7 +149,7 @@ final class AppState: ObservableObject {
 		onChange(.startRecordingHotkey) { $0.updateGlobalHotkeys() }
 		onChange(.alwaysRecordEnabled) { appState in
 			if Defaults[.alwaysRecordEnabled] {
-				appState.startCapture(reason: .alwaysRecord)
+				appState.startAlwaysRecording()
 			}
 		}
 		for cue in SoundFeedbackController.Cue.allCases {
@@ -223,26 +229,25 @@ final class AppState: ObservableObject {
 		selectedResolution = availableResolutions.first(where: { $0.isNative }) ?? availableResolutions.first
 		AppSettings.resetAll()
 		preferredResolutionID = nil
-		if wasAlwaysRecording, !Defaults[.alwaysRecordEnabled], isCapturing {
-			Task { await stopCaptureAsync() }
+		if wasAlwaysRecording, !Defaults[.alwaysRecordEnabled] {
+			stopCaptureNow()
 		}
 	}
 
-	func startCapture(isAutomatic: Bool = false) {
-		startCapture(reason: isAutomatic ? .retry : .manual)
-	}
-
-	func startAlwaysRecording(isAutomatic: Bool = true) {
+	func startAlwaysRecording() {
 		guard Defaults[.alwaysRecordEnabled] else { return }
-		if isDisplayOrSystemAsleep {
-			return
-		}
-		startCapture(reason: isAutomatic ? .alwaysRecord : .manual)
+		captureSupervisor.resume()
 	}
 
 	func stopCapture() {
 		guard !Defaults[.alwaysRecordEnabled] else { return }
-		Task { await stopCaptureAsync() }
+		stopCaptureNow()
+	}
+
+	private func stopCaptureNow() {
+		guard captureSupervisor.wantsCapture else { return }
+		captureSupervisor.stop()
+		playFeedback(.recordingEnd)
 	}
 
 	func saveReplay() {
@@ -254,7 +259,7 @@ final class AppState: ObservableObject {
 			guard !Defaults[.alwaysRecordEnabled] else { return }
 			stopCapture()
 		} else {
-			startCapture(isAutomatic: false)
+			startCapture()
 		}
 	}
 
@@ -356,98 +361,60 @@ final class AppState: ObservableObject {
 		AppLog.error(.app, "Resolutions did not load after multiple tries")
 	}
 
-	private func startCapture(reason: CaptureStartReason) {
-		Task { await startCaptureAsync(reason: reason) }
+	func startCapture() {
+		guard !isPreparingManualStart else { return }
+		isPreparingManualStart = true
+		Task {
+			defer { isPreparingManualStart = false }
+			do {
+				try await PermissionManager.ensureScreenAccess(prompt: true)
+				permissionState = PermissionManager.currentState()
+				var contentFilter: UncheckedSendable<SCContentFilter>?
+				if Defaults[.captureTargetPromptEnabled], #available(macOS 14.0, *) {
+					do {
+						contentFilter = try await presentContentPicker()
+					} catch is ContentSharingPicker.Cancelled {
+						return
+					}
+				}
+				captureSupervisor.start(
+					contentFilter: contentFilter,
+					userInitiated: true,
+					retryOnFailure: Defaults[.alwaysRecordEnabled]
+				)
+			} catch {
+				handleCaptureEvent(.startFailed(error, userInitiated: true))
+			}
+		}
 	}
 
-	private func startCaptureAsync(reason: CaptureStartReason) async {
-		let isAutomatic = reason != .manual
-		if isDisplayOrSystemAsleep {
-			return
-		}
-		if !isAutomatic {
-			automaticCaptureRetryTask?.cancel()
-		}
-		do {
-			try await PermissionManager.ensureScreenAccess(prompt: !isAutomatic)
-			permissionState = PermissionManager.currentState()
+	private func captureRunningChanged(_ running: Bool) {
+		isCapturing = running
+		updateDiscordActivity(running ? .recording(game: nil, joinURL: nil, artURL: nil) : .idle)
+	}
 
-			// On a manual start, let the user choose what to capture. Automatic
-			// starts (retries) silently reuse the last selection so recording can
-			// resume without interrupting the user.
-			let contentFilter: UncheckedSendable<SCContentFilter>?
-			if isAutomatic {
-				contentFilter = lastContentFilter
-			} else if Defaults[.captureTargetPromptEnabled], #available(macOS 14.0, *) {
-				do {
-					contentFilter = try await presentContentPicker()
-					lastContentFilter = contentFilter
-				} catch is ContentSharingPicker.Cancelled {
-					// User dismissed the picker; abort the start without an error.
-					return
-				}
-			} else {
-				contentFilter = nil
-			}
-
-			try await startCaptureManager(contentFilter: contentFilter)
-			isCapturing = true
-			automaticRestartFailureCount = 0
-			automaticRetryAttempt = 0
-			updateDiscordActivity(.recording(game: nil, joinURL: nil, artURL: nil))
-			if !isAutomatic {
+	private func handleCaptureEvent(_ event: CaptureSupervisor.Event) {
+		switch event {
+		case let .started(userInitiated):
+			if userInitiated {
 				playFeedback(.recordingStart)
 			}
-			automaticCaptureRetryTask?.cancel()
-		} catch {
-			isCapturing = false
-			updateDiscordActivity(.idle)
+		case let .startFailed(error, userInitiated):
 			if case PermissionError.screenRecordingDenied = error {
-				// Refresh so the menu-bar permission banner reflects reality.
 				permissionState = PermissionManager.currentState()
 			}
-			if isAutomatic {
-				if isDisplayOrSystemAsleep {
-					return
-				}
-				AppLog.error(.app, "Automatic capture start failed", error)
-				guard CaptureRetryPolicy.shouldRetry(after: error) else {
-					AppLog.error(.app, "Not retrying automatic capture: Screen Recording permission is missing")
-					return
-				}
-				automaticRestartFailureCount += 1
-				if automaticRestartFailureCount >= Self.maxAutomaticRestartFailuresBeforeFallback {
-					AppLog.error(
-						.app,
-						"Automatic capture repeatedly failed with the previous capture target; falling back to full-display capture."
-					)
-					lastContentFilter = nil
-					automaticRestartFailureCount = 0
-				}
-				scheduleCaptureRetry()
-				return
+			guard userInitiated else {
+				return AppLog.error(.app, "Automatic capture start failed", error)
 			}
-
 			playFeedback(.error)
-
 			let alert = NSAlert()
 			alert.messageText = "Rewind failed to start capture"
-			alert.informativeText =
-				"Rewind could not start recording: \(error.localizedDescription)"
+			alert.informativeText = "Rewind could not start recording: \(error.localizedDescription)"
 			alert.alertStyle = .critical
 			alert.addButton(withTitle: "OK")
-
 			NSApp.activate(ignoringOtherApps: true)
 			alert.runModal()
 		}
-	}
-
-	private func stopCaptureAsync() async {
-		automaticCaptureRetryTask?.cancel()
-		await captureManager.stop()
-		isCapturing = false
-		updateDiscordActivity(.idle)
-		playFeedback(.recordingEnd)
 	}
 
 	/// Presents the macOS content picker and returns the chosen filter, boxed so it
@@ -461,15 +428,7 @@ final class AppState: ObservableObject {
 	}
 
 	private func restartCaptureSilently() {
-		guard isCapturing else { return }
-		if isDisplayOrSystemAsleep {
-			return
-		}
-		// Settings often change in bursts (quality then frame rate, ...). Coalesce
-		// them so restarts never overlap and the last one uses the latest settings.
-		silentRestartCoalescer.request { [weak self] in
-			await self?.performSilentRestart()
-		}
+		captureSupervisor.restart()
 	}
 
 	private func startCaptureManager(contentFilter: UncheckedSendable<SCContentFilter>?) async throws {
@@ -483,22 +442,6 @@ final class AppState: ObservableObject {
 			recordDesktopAudioEnabled: Defaults[.recordDesktopAudioEnabled],
 			microphoneDeviceID: Defaults[.microphoneDeviceID]
 		)
-	}
-
-	private func performSilentRestart() async {
-		guard isCapturing, !isDisplayOrSystemAsleep else { return }
-		await captureManager.stop()
-		// The user may have pressed Stop, or the system gone to sleep, while the
-		// stop above was in flight; don't bring capture back in that case.
-		guard isCapturing, !isDisplayOrSystemAsleep else { return }
-		do {
-			try await startCaptureManager(contentFilter: lastContentFilter)
-		} catch {
-			isCapturing = false
-			updateDiscordActivity(.idle)
-			playFeedback(.error)
-			AppLog.error(.app, "Silent restart failed:", error)
-		}
 	}
 
 	/// Clears `lastClip` if it points at a clip that was just deleted, so
@@ -631,60 +574,31 @@ final class AppState: ObservableObject {
 	}
 
 	func handleSleep() {
-		guard !isAsleep else { return }
-		AppLog.info(.app, "System going to sleep")
-		isAsleep = true
-		automaticCaptureRetryTask?.cancel()
-		automaticCaptureRetryTask = nil
-		automaticRetryAttempt = 0
-		if isCapturing {
-			// Flip the flag first: if the system wakes while the stop is still in
-			// flight, the wake's start (queued behind the stop) sets it back to
-			// true afterwards instead of this task clobbering it.
-			isCapturing = false
-			updateDiscordActivity(.idle)
-			Task { await captureManager.stop() }
+		if !isAsleep {
+			AppLog.info(.app, "System going to sleep")
+			isAsleep = true
 		}
+		captureSupervisor.setPaused(true)
 	}
 
+	// called for both system and screen wake; the first one can arrive while the display is still dark
 	func handleWake() {
-		guard isAsleep else { return }
-		AppLog.info(.app, "System waking up")
-		isAsleep = false
-		automaticRetryAttempt = 0
-		if Defaults[.alwaysRecordEnabled], !isDisplayOrSystemAsleep {
-			startCapture(reason: .wake)
+		if isAsleep {
+			AppLog.info(.app, "System waking up")
+			isAsleep = false
 		}
+		captureSupervisor.setPaused(isDisplayOrSystemAsleep)
 	}
 
 	private func handleCaptureInterrupted(_ error: Error) {
-		isCapturing = false
-		updateDiscordActivity(.idle)
+		AppLog.error(.app, "Capture interrupted:", error)
 		if isDisplayOrSystemAsleep {
-			return
-		}
-		if !Defaults[.alwaysRecordEnabled] {
+			// the stream can die from the lid closing before the sleep notification arrives
+			handleSleep()
+		} else if !Defaults[.alwaysRecordEnabled] {
 			playFeedback(.error)
 		}
-		AppLog.error(.app, "Capture interrupted:", error)
-		scheduleCaptureRetry()
-	}
-
-	private func scheduleCaptureRetry() {
-		automaticCaptureRetryTask?.cancel()
-		automaticRetryAttempt += 1
-		let delay = CaptureRetryPolicy.delay(forAttempt: automaticRetryAttempt)
-		automaticCaptureRetryTask = Task { @MainActor [weak self] in
-			guard let self else { return }
-			try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-			if Task.isCancelled { return }
-			if self.isDisplayOrSystemAsleep {
-				return
-			}
-			if !self.isCapturing {
-				self.startCapture(reason: .retry)
-			}
-		}
+		captureSupervisor.captureDidStop()
 	}
 
 	private func updateGlobalHotkeys() {
