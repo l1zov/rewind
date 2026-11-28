@@ -224,12 +224,16 @@ final class OnboardingWindowController: NSObject {
 		return entryPages + [discordPage]
 	}
 
+	// built as plain strings first: LocalizedStringKey("…\(url)…") turns the url into a %@
+	// format argument before markdown is parsed, so the link would open "%@" (error -50)
+	static let updateDiscordMarkdown = "Join our [Discord server](\(discordURL.absoluteString)) to find out more!"
+
 	static var discordPage: TourPage {
 		TourPage(
 			imageName: "whatsnew-discord",
 			imageBundle: whatsNewBundle,
 			title: "There's More!",
-			description: LocalizedStringKey("Join our [Discord server](\(discordURL.absoluteString)) to find out more!")
+			description: LocalizedStringKey(updateDiscordMarkdown)
 		)
 	}
 

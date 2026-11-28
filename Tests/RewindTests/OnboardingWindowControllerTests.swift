@@ -123,4 +123,9 @@ final class OnboardingWindowControllerTests: XCTestCase {
 	func testNoChangelogPagesMeansNoDiscordPage() {
 		XCTAssertTrue(OnboardingWindowController.changelogPages(for: []).isEmpty)
 	}
+
+	func testDiscordPageLinkPointsAtTheServer() throws {
+		let links = try AttributedString(markdown: OnboardingWindowController.updateDiscordMarkdown).runs.compactMap(\.link)
+		XCTAssertEqual(links, [OnboardingWindowController.discordURL])
+	}
 }
