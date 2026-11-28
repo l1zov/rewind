@@ -194,7 +194,7 @@ private struct CaptureSettingsPane: View {
 						.labelsHidden()
 						.toggleStyle(.switch)
 				} label: {
-					HelpLabel("Always record", help: "Automatically saves clips continuously in the background.")
+					HelpLabel("Always record", help: "Keeps recording in the background whenever Rewind is open, so a replay is always ready to save.")
 				}
 			}
 			.disabled(settingsLocked)
