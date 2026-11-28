@@ -51,6 +51,19 @@ if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
   exit 1
 fi
 
+# users updating from a build without a saved last-seen version only get notes whose
+# version matches exactly, so a release without its own entry would show nothing
+CHANGELOG_FILE="${PROJECT_ROOT}/Resources/WhatsNew/changelog.json"
+if [[ "${VERSION}" != *-* ]] && ! python3 - "${CHANGELOG_FILE}" "${VERSION}" <<'PY'
+import json, sys
+releases = json.load(open(sys.argv[1]))
+sys.exit(0 if any(r.get("version") == sys.argv[2] and r.get("entries") for r in releases) else 1)
+PY
+then
+  echo "Resources/WhatsNew/changelog.json has no entries for ${VERSION}; add release notes before shipping" >&2
+  exit 1
+fi
+
 
 VERSION_TAG="v${VERSION}"
 DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION_TAG}.dmg"

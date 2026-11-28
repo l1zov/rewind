@@ -3,18 +3,33 @@
 		"version": "1.1.0",
 		"entries": [
 			{
-				"title": "Mic and Desktop Audio, One Track",
-				"description": "Clips now mix your microphone and game audio into a single track, so everyone hears both. Balance them with the new Desktop and Microphone volume sliders in Settings.",
+				"title": "Mic and desktop audio in one track",
+				"description": "Saved clips now mix your microphone and desktop audio into one track, so viewers hear both. Settings has a volume slider for each, from muted up to 200%.",
 				"image": "whatsnew-audio"
 			},
 			{
-				"title": "Smoother Recording",
-				"description": "Rewind does less work per frame, keeps clips in sync at high frame rates, and cleans up leftover recording files on launch.",
+				"title": "Shared clips play sooner",
+				"description": "Saved clips start playing in Discord and browsers before the download finishes. Trimming now keeps the original clip until the trimmed copy is saved.",
+				"image": "whatsnew-clips"
+			},
+			{
+				"title": "Steadier recording",
+				"description": "Rewind does less work for each frame and keeps audio and video in sync at high frame rates. If recording stops after sleep or a settings change, Rewind starts it again.",
 				"image": "whatsnew-performance"
 			},
 			{
-				"title": "No More Analytics",
-				"description": "Rewind no longer sends any usage data. Logs stay on your Mac, and you can still share them from Settings → General when reporting a bug.",
+				"title": "New macOS design and a longer tour",
+				"description": "On macOS 26 and later, Rewind uses the new macOS design. The welcome tour now explains resolution, quality presets, frame rate, audio and storage.",
+				"image": "whatsnew-other"
+			},
+			{
+				"title": "Fixes and changes",
+				"description": "⌘Q now asks before quitting, so a stray keypress doesn't throw away your replay buffer. Rewind also crashes less and warns you when the drive it records to runs low on space.",
+				"image": "whatsnew-fixes"
+			},
+			{
+				"title": "No more analytics",
+				"description": "Rewind no longer sends usage data, and its logs stay on your Mac. To attach them to a bug report, click Reveal Log File in Finder in the General tab of Settings.",
 				"image": "whatsnew-privacy"
 			}
 		]
