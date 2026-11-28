@@ -17,18 +17,17 @@ final class OnboardingWindowControllerTests: XCTestCase {
 		let userDefaults = UserDefaults(suiteName: suiteName)!
 		defer { userDefaults.removePersistentDomain(forName: suiteName) }
 
-		userDefaults.set(true, forKey: "ui.onboarding.shown.v2")
+		userDefaults.set(true, forKey: "ui.onboarding.shown.v3")
 		let controller = OnboardingWindowController(userDefaults: userDefaults, changelog: [], currentVersion: "1.0.0")
 		XCTAssertFalse(controller.shouldShow)
 	}
 
 	func testTourPagesConfiguredCorrectly() {
 		let pages = OnboardingWindowController.tourPages
-		XCTAssertEqual(pages.count, 4)
-		XCTAssertEqual(pages[0].imageName, "tour-welcome")
-		XCTAssertEqual(pages[1].imageName, "tour-menubar")
-		XCTAssertEqual(pages[2].imageName, "tour-highlights")
-		XCTAssertEqual(pages[3].imageName, "tour-settings")
+		XCTAssertEqual(pages.map(\.imageName), [
+			"tour-welcome", "tour-replays", "tour-menubar", "tour-permissions", "tour-resolution",
+			"tour-quality", "tour-framerate", "tour-audio", "tour-highlights", "tour-storage", "tour-settings",
+		])
 
 		for page in pages {
 			let resURL = page.imageBundle?.url(forResource: page.imageName, withExtension: "png")
@@ -81,7 +80,7 @@ final class OnboardingWindowControllerTests: XCTestCase {
 		let suiteName = "OnboardingWindowControllerTests.\(UUID().uuidString)"
 		let userDefaults = UserDefaults(suiteName: suiteName)!
 		defer { userDefaults.removePersistentDomain(forName: suiteName) }
-		userDefaults.set(true, forKey: "ui.onboarding.shown.v2")
+		userDefaults.set(true, forKey: "ui.onboarding.shown.v3")
 		userDefaults.set("1.0.0", forKey: "ui.whatsnew.lastSeenVersion")
 
 		let controller = OnboardingWindowController(userDefaults: userDefaults, changelog: changelog, currentVersion: "1.1.0")
@@ -102,7 +101,7 @@ final class OnboardingWindowControllerTests: XCTestCase {
 		let suiteName = "OnboardingWindowControllerTests.\(UUID().uuidString)"
 		let userDefaults = UserDefaults(suiteName: suiteName)!
 		defer { userDefaults.removePersistentDomain(forName: suiteName) }
-		userDefaults.set(true, forKey: "ui.onboarding.shown.v2")
+		userDefaults.set(true, forKey: "ui.onboarding.shown.v3")
 
 		let controller = OnboardingWindowController(userDefaults: userDefaults, changelog: changelog, currentVersion: "1.2.0")
 		XCTAssertFalse(controller.showIfNeeded())
@@ -124,8 +123,17 @@ final class OnboardingWindowControllerTests: XCTestCase {
 		XCTAssertTrue(OnboardingWindowController.changelogPages(for: []).isEmpty)
 	}
 
-	func testDiscordPageLinkPointsAtTheServer() throws {
-		let links = try AttributedString(markdown: OnboardingWindowController.updateDiscordMarkdown).runs.compactMap(\.link)
-		XCTAssertEqual(links, [OnboardingWindowController.discordURL])
+	func testWelcomeDiscordPageLinksToTheServer() {
+		let page = OnboardingWindowController.welcomeDiscordPage
+		XCTAssertEqual(page.imageName, "whatsnew-discord")
+		XCTAssertNotNil(page.imageBundle?.url(forResource: page.imageName, withExtension: "jpg"))
+		XCTAssertNotEqual(page.description, OnboardingWindowController.discordPage.description)
+	}
+
+	func testDiscordPageLinksPointAtTheServer() throws {
+		for markdown in [OnboardingWindowController.welcomeDiscordMarkdown, OnboardingWindowController.updateDiscordMarkdown] {
+			let links = try AttributedString(markdown: markdown).runs.compactMap(\.link)
+			XCTAssertEqual(links, [OnboardingWindowController.discordURL])
+		}
 	}
 }

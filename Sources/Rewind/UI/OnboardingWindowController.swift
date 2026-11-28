@@ -4,7 +4,7 @@ import TourKit
 
 @MainActor
 final class OnboardingWindowController: NSObject {
-	private let shownKey = "ui.onboarding.shown.v2"
+	private let shownKey = "ui.onboarding.shown.v3"
 	private let lastSeenVersionKey = "ui.whatsnew.lastSeenVersion"
 	private let userDefaults: UserDefaults
 	private let changelog: [ChangelogRelease]
@@ -64,14 +64,15 @@ final class OnboardingWindowController: NSObject {
 		isTourPresented = true
 		presentedWelcome = shouldShowWelcome
 
-		let changelogPages = Self.changelogPages(for: pendingReleases)
-		let pages = (presentedWelcome ? Self.tourPages : []) + changelogPages
+		let pages = presentedWelcome
+			? Self.tourPages + Self.changelogEntryPages(for: pendingReleases) + [Self.welcomeDiscordPage]
+			: Self.changelogPages(for: pendingReleases)
 		// tourkit only lets the final button be customised. on a fresh install it has to
 		// stay "Get Started" (the corner checkmark doesn't complete the welcome), so the
 		// discord page there relies on the link in its description
-		let finishJoinsDiscord = !presentedWelcome && !changelogPages.isEmpty
+		let finishJoinsDiscord = !presentedWelcome && !pages.isEmpty
 		let window = tourController.present(
-			pages: pages.isEmpty ? Self.tourPages : pages,
+			pages: pages.isEmpty ? Self.tourPages + [Self.welcomeDiscordPage] : pages,
 			continueButtonTitle: "Continue",
 			finishButtonTitle: finishJoinsDiscord ? "Join Discord" : "Get Started",
 			onFinish: { [weak self] in
@@ -133,7 +134,7 @@ final class OnboardingWindowController: NSObject {
 	}
 
 	private func ensureTourImagesLoaded() {
-		let names = ["tour-welcome", "tour-menubar", "tour-highlights", "tour-settings"]
+		let names = Self.tourPages.map(\.imageName)
 		let rootURL = URL(fileURLWithPath: #filePath)
 			.deletingLastPathComponent()
 			.deletingLastPathComponent()
@@ -206,7 +207,12 @@ final class OnboardingWindowController: NSObject {
 	}
 
 	static func changelogPages(for releases: [ChangelogRelease]) -> [TourPage] {
-		let entryPages = releases.flatMap { release in
+		let entryPages = changelogEntryPages(for: releases)
+		return entryPages.isEmpty ? [] : entryPages + [discordPage]
+	}
+
+	static func changelogEntryPages(for releases: [ChangelogRelease]) -> [TourPage] {
+		releases.flatMap { release in
 			release.entries.map { entry in
 				let hasImage = whatsNewImageExists(entry.image)
 				if !hasImage {
@@ -220,13 +226,12 @@ final class OnboardingWindowController: NSObject {
 				)
 			}
 		}
-		guard !entryPages.isEmpty else { return [] }
-		return entryPages + [discordPage]
 	}
 
 	// built as plain strings first: LocalizedStringKey("…\(url)…") turns the url into a %@
 	// format argument before markdown is parsed, so the link would open "%@" (error -50)
 	static let updateDiscordMarkdown = "Join our [Discord server](\(discordURL.absoluteString)) to find out more!"
+	static let welcomeDiscordMarkdown = "Share your clips, get help and suggest features in our [Discord server](\(discordURL.absoluteString))."
 
 	static var discordPage: TourPage {
 		TourPage(
@@ -237,33 +242,63 @@ final class OnboardingWindowController: NSObject {
 		)
 	}
 
+	static var welcomeDiscordPage: TourPage {
+		TourPage(
+			imageName: "whatsnew-discord",
+			imageBundle: whatsNewBundle,
+			title: "Join the Community",
+			description: LocalizedStringKey(welcomeDiscordMarkdown)
+		)
+	}
+
 	static var tourPages: [TourPage] {
 		let bundle = tourBundle
-		return [
-			TourPage(
-				imageName: "tour-welcome",
-				imageBundle: bundle,
-				title: "Welcome to Rewind",
-				description: "Capture your best moments in the background and save instant replays anytime with zero performance impact."
+		let pages: [(image: String, title: LocalizedStringKey, description: LocalizedStringKey)] = [
+			(
+				"tour-welcome", "Welcome to Rewind",
+				"Capture your best moments in the background and save instant replays anytime with zero performance impact."
 			),
-			TourPage(
-				imageName: "tour-menubar",
-				imageBundle: bundle,
-				title: "Always in Your Menu Bar",
-				description: "Rewind sits quietly in your menu bar. Click the icon to start recording, save clips, and access quick controls."
+			(
+				"tour-replays", "How Replays Work",
+				"While recording, Rewind keeps the last few minutes of your screen in a rolling buffer. Press **⌘⇧S** to save the last 30 seconds as a clip. **⌘⇧R** starts or stops recording, and **Always record** keeps the buffer running whenever Rewind is open."
 			),
-			TourPage(
-				imageName: "tour-highlights",
-				imageBundle: bundle,
-				title: "Review & Trim Your Clips",
-				description: "Browse highlights, organize favorites, and trim clips right inside the Home window before sharing."
+			(
+				"tour-menubar", "Always in Your Menu Bar",
+				"Rewind sits quietly in your menu bar. Click the icon to start recording, save clips, and access quick controls."
 			),
-			TourPage(
-				imageName: "tour-settings",
-				imageBundle: bundle,
-				title: "Tailored to Your Setup",
-				description: "Fine-tune clip duration, frame rate, synchronized mic and desktop audio, and hotkeys in Settings."
+			(
+				"tour-permissions", "Screen & Microphone Access",
+				"Rewind needs **Screen Recording** permission before it can capture anything, and macOS asks for it the first time you record. Microphone access is only requested when you turn on mic recording."
+			),
+			(
+				"tour-resolution", "Pick a Resolution",
+				"**Native** records at your display's full pixel size for the sharpest clips. **1440p**, **1080p** and **720p** scale the video down for smaller files and lighter encoding. 1080p is plenty for Discord and most sharing."
+			),
+			(
+				"tour-quality", "Quality Presets",
+				"Quality sets how much data each frame gets. **Medium** balances clarity and file size. **High** to **Maximum** keep fine detail in fast motion like games, with larger files. Presets scale with your resolution and frame rate."
+			),
+			(
+				"tour-framerate", "Frame Rate",
+				"**60 FPS** is smooth and suits most games. **30 FPS** makes smaller files for slower content like tutorials. **120 FPS** is for fast games on high refresh displays, and uses the most space and power."
+			),
+			(
+				"tour-audio", "Desktop & Mic Audio",
+				"Record what your Mac plays, your microphone, or both. Each has its own volume, from muted up to a **200%** boost, and saved clips mix them into one track so they play everywhere."
+			),
+			(
+				"tour-highlights", "Review & Trim Your Clips",
+				"Browse highlights, organize favorites, and trim clips right inside the Home window before sharing."
+			),
+			(
+				"tour-storage", "Storage & Sharing",
+				"Clips save to **Movies/Rewind** as MP4, which plays everywhere. Rewind warns you when your disk drops below 5 GB free. Turn on an upload host in Settings to share any clip as a link."
+			),
+			(
+				"tour-settings", "Tailored to Your Setup",
+				"Everything here can be changed in Settings. Hover the **?** next to any option to see what it does."
 			),
 		]
+		return pages.map { TourPage(imageName: $0.image, imageBundle: bundle, title: $0.title, description: $0.description) }
 	}
 }
