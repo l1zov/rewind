@@ -133,17 +133,28 @@ jobs:
 
       - name: Generate Changelog
         id: changelog
+        env:
+          VERSION: ${{ steps.version_meta.outputs.version }}
         run: |
           git fetch --tags --force
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          if [ -z "$PREV_TAG" ]; then
-            LOG=$(git log --pretty=format:"- %s" HEAD)
-          else
-            LOG=$(git log --pretty=format:"- %s" ${PREV_TAG}..HEAD)
+          NOTES=$(jq -r --arg v "${VERSION}" \
+            '.[] | select(.version == $v) | .entries[] | "**\(.title)**\n\(.description)\n"' \
+            Resources/WhatsNew/changelog.json)
+          # pre-releases have no changelog.json entry, so they list commits instead
+          if [ -z "$NOTES" ]; then
+            if [ -z "$PREV_TAG" ]; then
+              NOTES=$(git log --pretty=format:"- %s" HEAD)
+            else
+              NOTES=$(git log --pretty=format:"- %s" ${PREV_TAG}..HEAD)
+            fi
+          fi
+          if [ -n "$PREV_TAG" ]; then
+            NOTES="${NOTES}"$'\n\n'"**Full changelog:** https://github.com/${{ github.repository }}/compare/${PREV_TAG}...v${VERSION}"
           fi
           EOF=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
           echo "body<<$EOF" >> "${GITHUB_OUTPUT}"
-          echo "$LOG" >> "${GITHUB_OUTPUT}"
+          echo "$NOTES" >> "${GITHUB_OUTPUT}"
           echo "$EOF" >> "${GITHUB_OUTPUT}"
 
       - name: Publish GitHub release
@@ -154,7 +165,7 @@ jobs:
           target_commitish: ${{ github.sha }}
           body: ${{ steps.changelog.outputs.body }}
           prerelease: ${{ steps.version_meta.outputs.is_prerelease }}
-          generate_release_notes: true
+          generate_release_notes: false
           files: |
             dist/*.dmg
             dist/*.zip
