@@ -511,7 +511,7 @@ private struct IntegrationsSettingsPane: View {
 					HelpLabel("Enable Discord RPC", help: "Shows your recording status on your Discord profile.")
 				}
 				Toggle(isOn: $shareGamePresenceEnabled) {
-					HelpLabel("Show the game you're playing", help: "Adds the game you're playing to your Discord status. Turn this off to show only that you're recording, without naming the game.")
+					HelpLabel("Show when you're playing Roblox", help: "Adds Roblox to your Discord status while it's running. Turn this off to show only that you're recording.")
 				}
 				.disabled(!discordRPCEnabled)
 				Toggle(isOn: $shareRobloxExperienceEnabled) {
