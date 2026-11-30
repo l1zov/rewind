@@ -204,4 +204,37 @@ final class ClipLibraryTests: XCTestCase {
 		let deleted = await store.deletedIDs()
 		XCTAssertEqual(deleted, [clip.id])
 	}
+
+	func testUpdateProjectWritesManifestAndRefreshesRow() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let projectFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+		var project = ClipProject(
+			segmentFileNames: ["segment-000.mov"],
+			inPoint: 0, outPoint: 20,
+			audioRoles: [.desktop],
+			desktopVolume: 1, microphoneVolume: 1,
+			desktopMuted: false, microphoneMuted: false)
+		try project.write(to: projectFolder)
+		let clip = Clip(url: projectFolder, duration: 20, kind: .project)
+		let store = TestClipStore(fetchResult: .success([clip]))
+
+		let library = ClipLibrary(store: store)
+		await waitForLoadCompletion(library)
+
+		project.inPoint = 3
+		project.outPoint = 12
+		project.desktopMuted = true
+		let updated = try await library.updateProject(clip, project: project)
+
+		let onDisk = try ClipProject.load(from: projectFolder)
+		XCTAssertEqual(onDisk, project)
+		XCTAssertEqual(updated.duration, 9)
+		let saved = await store.savedClips()
+		XCTAssertEqual(saved.count, 1)
+		XCTAssertEqual(saved.first?.duration, 9)
+		XCTAssertEqual(library.clips.count, 1)
+		XCTAssertEqual(library.clips.first?.duration, 9)
+	}
 }

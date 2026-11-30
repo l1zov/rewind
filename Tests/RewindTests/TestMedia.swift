@@ -117,14 +117,16 @@ enum TestMedia {
 
 	@discardableResult
 	static func writeSegment(
-		to url: URL, seconds: TimeInterval = 0.5, includeAudio: Bool = true
+		to url: URL, seconds: TimeInterval = 0.5, includeAudio: Bool = true,
+		recordMicrophone: Bool = false
 	) async throws -> URL {
 		let writer = ReplayWriter(queue: DispatchQueue(label: "TestMedia.\(UUID().uuidString)"))
 		try writer.configure(
 			outputURL: url,
 			videoSize: CGSize(width: 320, height: 240),
 			includeAudio: includeAudio,
-			audioSettings: pcmAudioSettings
+			audioSettings: pcmAudioSettings,
+			recordMicrophone: recordMicrophone
 		)
 		let frames = max(1, Int(seconds * 60))
 		for i in 0..<frames {
@@ -132,6 +134,9 @@ enum TestMedia {
 			if let video = makeVideoSampleBuffer(pts: pts) { writer.appendVideo(video) }
 			if includeAudio, let audio = makeAudioSampleBuffer(pts: pts) {
 				writer.appendAudio(audio)
+			}
+			if recordMicrophone, let mic = makeAudioSampleBuffer(pts: pts) {
+				writer.appendMic(mic)
 			}
 		}
 		return try await writer.finishWriting()

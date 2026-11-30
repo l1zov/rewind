@@ -10,7 +10,7 @@ struct Clip: Identifiable, Codable {
 	// a .project's url is its folder
 	let url: URL
 	let createdAt: Date
-	let duration: TimeInterval
+	var duration: TimeInterval
 	var tags: [String]
 	var kind: Kind
 

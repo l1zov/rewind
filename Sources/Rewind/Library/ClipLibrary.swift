@@ -28,6 +28,19 @@ final class ClipLibrary: ObservableObject {
 		return clip
 	}
 
+	// manifest first: it's the source of truth for projects
+	func updateProject(_ clip: Clip, project: ClipProject) async throws -> Clip {
+		try project.write(to: clip.url)
+		var updatedClip = clip
+		updatedClip.duration = project.duration
+		updatedClip = try await store.save(clip: updatedClip)
+		if let idx = clips.firstIndex(where: { $0.id == updatedClip.id }) {
+			clips[idx] = updatedClip
+		}
+		ClipThumbnailCache.shared.invalidate(clipID: clip.id)
+		return updatedClip
+	}
+
 	func toggleFavorite(clip: Clip) {
 		var updatedClip = clip
 		if updatedClip.isFavorite {

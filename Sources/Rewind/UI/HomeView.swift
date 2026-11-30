@@ -156,8 +156,15 @@ struct ClipCard: View {
 }
 
 struct TrimEditorView: View {
-	let clip: Clip
+	@State private var clip: Clip
 	@ObservedObject var appState: AppState
+	@State private var project: ClipProject?
+	@State private var compositionDuration = CMTime.zero
+
+	init(clip: Clip, appState: AppState) {
+		_clip = State(initialValue: clip)
+		_appState = ObservedObject(wrappedValue: appState)
+	}
 	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
 	@State private var playerView = AVPlayerView()
 	@State private var isUploading = false
@@ -190,6 +197,26 @@ struct TrimEditorView: View {
 				}
 				.disabled(isTrimming)
 			}
+			if let project, project.audioRoles.contains(.desktop) {
+				ToolbarItem {
+					Button {
+						toggleMute(.desktop)
+					} label: {
+						Image(systemName: project.desktopMuted ? "speaker.slash" : "speaker.wave.2")
+					}
+					.help("Desktop Audio")
+				}
+			}
+			if let project, project.audioRoles.contains(.microphone) {
+				ToolbarItem {
+					Button {
+						toggleMute(.microphone)
+					} label: {
+						Image(systemName: project.microphoneMuted ? "mic.slash" : "mic")
+					}
+					.help("Microphone")
+				}
+			}
 			ToolbarItem {
 				HStack {
 					Menu {
@@ -218,7 +245,7 @@ struct TrimEditorView: View {
 					} label: {
 						Label("Share", systemImage: "square.and.arrow.up")
 					}
-					.disabled(isUploading)
+					.disabled(isUploading || clip.kind == .project)
 					.popover(isPresented: $showProgressPopover, arrowEdge: .bottom) {
 						VStack(spacing: 16) {
 							if uploadSuccess {
@@ -265,14 +292,51 @@ struct TrimEditorView: View {
 			}
 		}
 		.onAppear {
-			playerView.player = AVPlayer(url: clip.url)
-			playerView.showsSharingServiceButton = true
+			playerView.showsSharingServiceButton = clip.kind == .file
 			playerView.showsFullScreenToggleButton = true
+			if clip.kind == .project {
+				Task { @MainActor in
+					do {
+						let loaded = try ClipProject.load(from: clip.url)
+						let (item, duration) = try await ProjectPlayback.makePlayerItem(
+							project: loaded, folder: clip.url)
+						project = loaded
+						compositionDuration = duration
+						playerView.player = AVPlayer(playerItem: item)
+					} catch {
+						AppLog.error(.library, "Failed to load project:", error)
+						playerView.player = AVPlayer()
+					}
+				}
+			} else {
+				playerView.player = AVPlayer(url: clip.url)
+			}
 		}
 	}
 
 	private func saveTrimmedClip() {
 		guard let currentItem = playerView.player?.currentItem else { return }
+
+		if clip.kind == .project {
+			guard var updated = project else { return }
+			guard updated.applyTrim(
+				start: currentItem.reversePlaybackEndTime,
+				end: currentItem.forwardPlaybackEndTime,
+				compositionDuration: compositionDuration)
+			else { return }
+			isTrimming = true
+			project = updated
+			Task { @MainActor in
+				do {
+					clip = try await appState.clipLibrary.updateProject(clip, project: updated)
+				} catch {
+					AppLog.error(.library, "Failed to save project trim:", error)
+				}
+				isTrimming = false
+			}
+			return
+		}
+
 		let asset = currentItem.asset
 
 		var start = currentItem.reversePlaybackEndTime
@@ -311,6 +375,26 @@ struct TrimEditorView: View {
 				}
 			}
 			isTrimming = false
+		}
+	}
+
+	private func toggleMute(_ role: ExportAudioMix.Role) {
+		guard var updated = project else { return }
+		switch role {
+		case .desktop: updated.desktopMuted.toggle()
+		case .microphone: updated.microphoneMuted.toggle()
+		}
+		project = updated
+		if let item = playerView.player?.currentItem {
+			let tracks = (item.asset as? AVComposition)?.tracks(withMediaType: .audio) ?? []
+			item.audioMix = ProjectPlayback.audioMix(for: updated, tracks: tracks)
+		}
+		Task { @MainActor in
+			do {
+				_ = try await appState.clipLibrary.updateProject(clip, project: updated)
+			} catch {
+				AppLog.error(.library, "Failed to save project mute:", error)
+			}
 		}
 	}
 
