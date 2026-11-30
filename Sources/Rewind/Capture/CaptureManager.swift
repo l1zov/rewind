@@ -50,6 +50,7 @@ actor CaptureManager {
     /// sses lock-based synchronization so it can be safely accessed from nonisolated contexts
     private let currentWriterLock = NSLock()
     private nonisolated(unsafe) var _currentWriter: SegmentWriter?
+    private nonisolated(unsafe) var _drainingWriter: SegmentWriter?
     private nonisolated var currentWriter: SegmentWriter? {
         get {
             currentWriterLock.withLock { _currentWriter }
@@ -57,6 +58,19 @@ actor CaptureManager {
         set {
             currentWriterLock.withLock { _currentWriter = newValue }
         }
+    }
+
+    private nonisolated func switchWriters(current: SegmentWriter?, draining: SegmentWriter?) {
+        currentWriterLock.withLock {
+            _currentWriter = current
+            _drainingWriter = draining
+        }
+    }
+
+    private nonisolated func forEachAudioWriter(_ body: (SegmentWriter) -> Void) {
+        let (current, draining) = currentWriterLock.withLock { (_currentWriter, _drainingWriter) }
+        if let current { body(current) }
+        if let draining, draining !== current { body(draining) }
     }
 
     /// The defaults build the real ScreenCaptureKit/AVAssetWriter pipeline; tests
@@ -150,10 +164,10 @@ actor CaptureManager {
                 self?.currentWriter?.appendVideo(sampleBuffer)
             }
             screenCapture.onAudioSampleBuffer = { [weak self] sampleBuffer in
-                self?.currentWriter?.appendAudio(sampleBuffer)
+                self?.forEachAudioWriter { $0.appendAudio(sampleBuffer) }
             }
             screenCapture.onMicSampleBuffer = { [weak self] sampleBuffer in
-                self?.currentWriter?.appendMic(sampleBuffer)
+                self?.forEachAudioWriter { $0.appendMic(sampleBuffer) }
             }
             isRunning = true
             prepareStandbyWriter()
@@ -282,8 +296,12 @@ actor CaptureManager {
 
         let oldWriter = activeWriter
 
+        // audio is delivered later than video, so the finishing segment keeps getting
+        // audio until its track reaches its last frame; otherwise every join loses audio
+        defer { switchWriters(current: currentWriter, draining: nil) }
+
         #if arch(x86_64)
-            currentWriter = nil
+            switchWriters(current: nil, draining: oldWriter)
             // Install the new writer whether or not the old segment turned out to
             // be usable (an empty segment throws): otherwise frames keep going to
             // a finished writer and capture is dead until the failure limit trips.
@@ -296,7 +314,7 @@ actor CaptureManager {
 
             activeWriter = newWriter
             standbyWriter = nil
-            currentWriter = newWriter
+            switchWriters(current: newWriter, draining: nil)
             prepareStandbyWriter()
             return try finishResult.get()
         #else
@@ -305,7 +323,7 @@ actor CaptureManager {
         standbyWriter = nil
 
         // update currentWriter atomically; this is what callbacks use
-        currentWriter = newWriter
+        switchWriters(current: newWriter, draining: oldWriter)
 
         // small delay to ensure the new writer receives at least one frame
         // before we finish the old writer (prevents black frame at segment boundary)
@@ -459,7 +477,7 @@ actor CaptureManager {
         screenCapture.onVideoSampleBuffer = nil
         screenCapture.onAudioSampleBuffer = nil
         screenCapture.onMicSampleBuffer = nil
-        currentWriter = nil
+        switchWriters(current: nil, draining: nil)
         // Let any rotation already in flight finish before tearing the pipeline
         // down, so it can't add a segment to the buffer after it is cleared.
         await rotation.withLock {

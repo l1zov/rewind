@@ -165,6 +165,33 @@ extension ReplayWriter {
     }
 
     private func finishWritingInternal(_ completion: @escaping @Sendable (Result<URL, Error>) -> Void) {
+        onQueue { [self] in
+            whenAudioCoversVideo(deadline: .now() + Constants.audioTailTimeout) { [self] in
+                finishWritingNow(completion)
+            }
+        }
+    }
+
+    private var audioCoversVideo: Bool {
+        guard sessionStarted, lastVideoPTS.isValid else { return true }
+        let videoEnd = CMTimeAdd(lastVideoPTS, CMTime(value: 1, timescale: CMTimeScale(configuredFrameRate)))
+        func covers(_ input: AVAssetWriterInput?, _ end: CMTime) -> Bool {
+            input == nil || !end.isValid || end >= videoEnd
+        }
+        return covers(audioInput, lastAudioEndPTS) && covers(micInput, lastMicEndPTS)
+    }
+
+    private func whenAudioCoversVideo(deadline: DispatchTime, _ body: @escaping @Sendable () -> Void) {
+        guard !audioCoversVideo, writer?.status == .writing, DispatchTime.now() < deadline else {
+            body()
+            return
+        }
+        queue.asyncAfter(deadline: .now() + Constants.audioTailPollInterval) { [self] in
+            whenAudioCoversVideo(deadline: deadline, body)
+        }
+    }
+
+    private func finishWritingNow(_ completion: @escaping @Sendable (Result<URL, Error>) -> Void) {
         self.onQueue {
             guard let writer = self.writer, let outputURL = self.outputURL else {
                 AppLog.debug(.writer, "ReplayWriter.finishWriting: writer unavailable.")

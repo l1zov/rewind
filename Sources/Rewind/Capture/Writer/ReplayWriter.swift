@@ -34,6 +34,8 @@ final class ReplayWriter: @unchecked Sendable {
         static let pendingAudioDropLogInterval = 50
         static let missingAdaptorLogLimit = 1
         static let finishWritingTimeout: TimeInterval = 10.0
+        static let audioTailTimeout: TimeInterval = 0.25
+        static let audioTailPollInterval: TimeInterval = 0.005
         static let defaultFrameRate = 60
     }
 

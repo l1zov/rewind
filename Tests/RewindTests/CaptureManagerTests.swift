@@ -89,6 +89,8 @@ private final class FakeWriter: SegmentWriter, @unchecked Sendable {
 	private var url: URL?
 	private let behavior: @Sendable (Int) async throws -> Void
 	private let index: Int
+	private var _appends = (video: 0, audio: 0, mic: 0)
+	var appends: (video: Int, audio: Int, mic: Int) { lock.withLock { _appends } }
 
 	init(index: Int, behavior: @escaping @Sendable (Int) async throws -> Void) {
 		self.index = index
@@ -108,9 +110,9 @@ private final class FakeWriter: SegmentWriter, @unchecked Sendable {
 		return url
 	}
 
-	func appendVideo(_: CMSampleBuffer) {}
-	func appendAudio(_: CMSampleBuffer) {}
-	func appendMic(_: CMSampleBuffer) {}
+	func appendVideo(_: CMSampleBuffer) { lock.withLock { _appends.video += 1 } }
+	func appendAudio(_: CMSampleBuffer) { lock.withLock { _appends.audio += 1 } }
+	func appendMic(_: CMSampleBuffer) { lock.withLock { _appends.mic += 1 } }
 }
 
 /// Hands out numbered fake writers and records the order/overlap of `finishWriting`.
@@ -120,6 +122,9 @@ private final class WriterLog: @unchecked Sendable {
 	private var active = 0
 	private var _maxActive = 0
 	private var _finished: [Int] = []
+	private var _writers: [Int: FakeWriter] = [:]
+
+	func writer(_ index: Int) -> FakeWriter? { lock.withLock { _writers[index] } }
 
 	var maxConcurrentFinishes: Int { lock.withLock { _maxActive } }
 	var finishedOrder: [Int] { lock.withLock { _finished } }
@@ -129,7 +134,7 @@ private final class WriterLog: @unchecked Sendable {
 			created += 1
 			return created
 		}
-		return FakeWriter(index: index) { [self] index in
+		let writer = FakeWriter(index: index) { [self] index in
 			lock.withLock {
 				active += 1
 				_maxActive = max(_maxActive, active)
@@ -138,6 +143,8 @@ private final class WriterLog: @unchecked Sendable {
 			try await behavior(index)
 			lock.withLock { _finished.append(index) }
 		}
+		lock.withLock { _writers[index] = writer }
+		return writer
 	}
 }
 
@@ -321,6 +328,43 @@ final class CaptureManagerTests: XCTestCase {
 		let running = await manager.isCaptureRunning()
 		XCTAssertFalse(running)
 		XCTAssertEqual(interrupted.count, 1)
+	}
+
+	func testFinishingSegmentKeepsReceivingAudioUntilItFinishes() async throws {
+		let source = FakeCaptureSource()
+		let writers = WriterLog()
+		let finishGate = Gate()
+		let manager = makeManager(source: source, writers: writers) { index in
+			if index == 1 { await finishGate.wait() }
+		}
+		try await start(manager)
+		var sample: CMSampleBuffer?
+		CMSampleBufferCreate(
+			allocator: nil, dataBuffer: nil, dataReady: true, makeDataReadyCallback: nil, refcon: nil,
+			formatDescription: nil, sampleCount: 0, sampleTimingEntryCount: 0, sampleTimingArray: nil,
+			sampleSizeEntryCount: 0, sampleSizeArray: nil, sampleBufferOut: &sample)
+		let buffer = try XCTUnwrap(sample)
+
+		let rotation = Task { try await manager.rotateForSave() }
+		try await Task.sleep(nanoseconds: 300_000_000)
+		source.onVideoSampleBuffer?(buffer)
+		source.onAudioSampleBuffer?(buffer)
+		source.onMicSampleBuffer?(buffer)
+
+		let old = try XCTUnwrap(writers.writer(1)), new = try XCTUnwrap(writers.writer(2))
+		XCTAssertEqual(old.appends.video, 0, "Video belongs to the new segment as soon as it is switched in")
+		XCTAssertEqual(old.appends.audio, 1, "The finishing segment still needs the audio that arrives after the switch")
+		XCTAssertEqual(old.appends.mic, 1)
+		XCTAssertEqual(new.appends.video, 1)
+		XCTAssertEqual(new.appends.audio, 1)
+		XCTAssertEqual(new.appends.mic, 1)
+
+		finishGate.open()
+		try await rotation.value
+		source.onAudioSampleBuffer?(buffer)
+		XCTAssertEqual(old.appends.audio, 1, "A finished segment must not receive more audio")
+		XCTAssertEqual(new.appends.audio, 2)
+		await manager.stop()
 	}
 
 	func testHandlerCanRestartCaptureWithoutDeadlock() async throws {
