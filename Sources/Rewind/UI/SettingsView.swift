@@ -329,7 +329,8 @@ private struct CaptureSettingsPane: View {
 	private func audioVolumeRow(title: String, help: String, value: Binding<Double>) -> some View {
 		LabeledContent {
 			HStack(spacing: 8) {
-				Slider(value: value, in: AppSettings.audioGainRange, step: 0.05)
+				// step draws one tick per stop, which reads as a dotted line under the track
+				Slider(value: value, in: AppSettings.audioGainRange)
 					.frame(width: 150)
 				Text("\(Int((value.wrappedValue * 100).rounded()))%")
 					.monospacedDigit()
