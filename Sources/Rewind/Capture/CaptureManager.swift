@@ -40,6 +40,7 @@ actor CaptureManager {
     private let maxBufferDuration: TimeInterval = 300
     private var currentQuality: QualityPreset = .default
     private var currentFrameRate: Int = CaptureFrameRate.default.framesPerSecond
+    private var currentVideoCodec: CaptureVideoCodec = .default
     private var currentAudioCodec: CaptureAudioCodec = .default
     private var recordMicrophoneEnabled: Bool = false
     private var recordDesktopAudioEnabled: Bool = true
@@ -113,6 +114,7 @@ actor CaptureManager {
         resolution: CaptureResolution? = nil,
         quality: QualityPreset = .default,
         frameRate: Int = CaptureFrameRate.default.framesPerSecond,
+        videoCodec: CaptureVideoCodec = .default,
         audioCodec: CaptureAudioCodec = .default,
         recordMicrophoneEnabled: Bool = false,
         recordDesktopAudioEnabled: Bool = true,
@@ -121,7 +123,7 @@ actor CaptureManager {
         try await lifecycle.withLock {
             try await startLocked(
                 contentFilter: contentFilter, resolution: resolution, quality: quality,
-                frameRate: frameRate, audioCodec: audioCodec,
+                frameRate: frameRate, videoCodec: videoCodec, audioCodec: audioCodec,
                 recordMicrophoneEnabled: recordMicrophoneEnabled,
                 recordDesktopAudioEnabled: recordDesktopAudioEnabled,
                 microphoneDeviceID: microphoneDeviceID)
@@ -133,6 +135,7 @@ actor CaptureManager {
         resolution: CaptureResolution?,
         quality: QualityPreset,
         frameRate: Int,
+        videoCodec: CaptureVideoCodec,
         audioCodec: CaptureAudioCodec,
         recordMicrophoneEnabled: Bool,
         recordDesktopAudioEnabled: Bool,
@@ -142,6 +145,7 @@ actor CaptureManager {
         consecutiveRotationFailures = 0
         currentQuality = quality
         currentFrameRate = frameRate
+        currentVideoCodec = videoCodec
         currentAudioCodec = audioCodec
         self.recordMicrophoneEnabled = recordMicrophoneEnabled
         self.recordDesktopAudioEnabled = recordDesktopAudioEnabled
@@ -278,6 +282,7 @@ actor CaptureManager {
             audioSettings: captureAudioSettings,
             quality: currentQuality,
             frameRate: currentFrameRate,
+            videoCodec: currentVideoCodec,
             recordMicrophone: recordMicrophoneEnabled
         )
     }
@@ -295,6 +300,7 @@ actor CaptureManager {
                 audioSettings: captureAudioSettings,
                 quality: currentQuality,
                 frameRate: currentFrameRate,
+                videoCodec: currentVideoCodec,
                 recordMicrophone: recordMicrophoneEnabled
             )
             standbyWriter = writer
@@ -321,6 +327,7 @@ actor CaptureManager {
         defer { switchWriters(current: currentWriter, draining: nil) }
 
         #if arch(x86_64)
+            // intel's quick sync encoder rejects a second concurrent hevc session
             switchWriters(current: nil, draining: oldWriter)
             // Install the new writer whether or not the old segment turned out to
             // be usable (an empty segment throws): otherwise frames keep going to

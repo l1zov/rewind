@@ -36,6 +36,7 @@ protocol SegmentWriter: AnyObject, Sendable {
 		audioSettings: [String: Any]?,
 		quality: QualityPreset,
 		frameRate: Int,
+		videoCodec: CaptureVideoCodec,
 		recordMicrophone: Bool
 	) throws
 	func finishWriting() async throws -> URL
@@ -52,6 +53,7 @@ extension ReplayWriter: SegmentWriter {
 		audioSettings: [String: Any]?,
 		quality: QualityPreset,
 		frameRate: Int,
+		videoCodec: CaptureVideoCodec,
 		recordMicrophone: Bool
 	) throws {
 		try configure(
@@ -62,6 +64,7 @@ extension ReplayWriter: SegmentWriter {
 			videoMode: .pixelBufferEncode,
 			quality: quality,
 			frameRate: frameRate,
+			videoCodec: videoCodec,
 			recordMicrophone: recordMicrophone
 		)
 	}

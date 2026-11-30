@@ -71,7 +71,7 @@ final class CaptureSupervisor {
 	}
 
 	func restart() {
-		guard isRunning else { return }
+		guard wantsCapture else { return }
 		needsRestart = true
 		reconcile()
 	}
@@ -122,6 +122,7 @@ final class CaptureSupervisor {
 			return changed
 		}
 
+		needsRestart = false
 		let userInitiated = pendingUserStart
 		pendingUserStart = false
 		do {

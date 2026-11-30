@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreGraphics
 import Foundation
 @testable import Rewind
@@ -78,6 +79,34 @@ final class ReplayWriterTests: XCTestCase {
 		} catch {
 			assertCaptureError(error, is: .noFramesCaptured)
 		}
+	}
+
+	func testBufferSizeReconfigurationPreservesH265() async throws {
+		let directory = try makeTempDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+
+		let writer = ReplayWriter(queue: DispatchQueue(label: "ReplayWriterTests.h265"))
+		let outputURL = directory.appendingPathComponent("segment.mov")
+		try writer.configure(
+			outputURL: outputURL,
+			videoSize: CGSize(width: 640, height: 480),
+			includeAudio: false,
+			audioSettings: nil,
+			videoCodec: .h265
+		)
+
+		for frame in 0 ..< 10 {
+			let pts = CMTime(value: Int64(frame), timescale: 60)
+			writer.appendVideo(try XCTUnwrap(TestMedia.makeVideoSampleBuffer(pts: pts)))
+		}
+
+		let output = try await writer.finishWriting()
+		let asset = AVURLAsset(url: output)
+		let tracks = try await asset.loadTracks(withMediaType: .video)
+		let track = try XCTUnwrap(tracks.first)
+		let formats = try await track.load(.formatDescriptions)
+		let format = try XCTUnwrap(formats.first)
+		XCTAssertEqual(CMFormatDescriptionGetMediaSubType(format), kCMVideoCodecType_HEVC)
 	}
 
 	func testFinishWritingOnFailedWriterThrowsInsteadOfCrashing() async throws {

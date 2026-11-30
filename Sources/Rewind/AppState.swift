@@ -141,6 +141,7 @@ final class AppState: ObservableObject {
 	private func observeSettings() {
 		onChange(.quality) { $0.restartCaptureSilently() }
 		onChange(.frameRate) { $0.restartCaptureSilently() }
+		onChange(.videoCodec) { $0.restartCaptureSilently() }
 		onChange(.audioCodec) { $0.restartCaptureSilently() }
 		onChange(.recordDesktopAudioEnabled) { $0.restartCaptureSilently() }
 		onChange(.microphoneDeviceID) { $0.restartCaptureSilently() }
@@ -437,6 +438,7 @@ final class AppState: ObservableObject {
 			resolution: selectedResolution,
 			quality: Defaults[.quality],
 			frameRate: Defaults[.frameRate].framesPerSecond,
+			videoCodec: Defaults[.videoCodec],
 			audioCodec: Defaults[.audioCodec],
 			recordMicrophoneEnabled: Defaults[.recordMicrophoneEnabled],
 			recordDesktopAudioEnabled: Defaults[.recordDesktopAudioEnabled],

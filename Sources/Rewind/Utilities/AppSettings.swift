@@ -36,6 +36,7 @@ extension Defaults.Keys {
 	static let quality = Key<QualityPreset>("qualityID", default: .default, suite: AppSettings.store)
 	static let frameRate = Key<CaptureFrameRate>("frameRate", default: .default, suite: AppSettings.store)
 	static let container = Key<CaptureContainer>("containerID", default: .default, suite: AppSettings.store)
+	static let videoCodec = Key<CaptureVideoCodec>("videoCodecID", default: .default, suite: AppSettings.store)
 	static let audioCodec = Key<CaptureAudioCodec>("audioCodecID", default: .default, suite: AppSettings.store)
 	static let alwaysRecordEnabled = Key<Bool>("alwaysRecordEnabled", default: false, suite: AppSettings.store)
 	static let captureTargetPromptEnabled = Key<Bool>("captureTargetPromptEnabled", default: true, suite: AppSettings.store)
@@ -99,6 +100,7 @@ extension QualityPreset: SettingOption {
 
 extension CaptureFrameRate: SettingOption {}
 extension CaptureContainer: SettingOption {}
+extension CaptureVideoCodec: SettingOption {}
 extension CaptureAudioCodec: SettingOption {}
 extension FeedbackSound: SettingOption {}
 extension Hotkey: Defaults.Serializable {}

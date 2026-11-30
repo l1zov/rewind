@@ -132,6 +132,7 @@ private struct CaptureSettingsPane: View {
 	@Default(.alwaysRecordEnabled) private var alwaysRecordEnabled
 	@Default(.quality) private var quality
 	@Default(.frameRate) private var frameRate
+	@Default(.videoCodec) private var videoCodec
 	@Default(.recordDesktopAudioEnabled) private var recordDesktopAudioEnabled
 	@Default(.desktopAudioVolume) private var desktopAudioVolume
 	@Default(.recordMicrophoneEnabled) private var recordMicrophoneEnabled
@@ -220,6 +221,18 @@ private struct CaptureSettingsPane: View {
 					}
 				} label: {
 					HelpLabel("Frame rate", help: "Higher frame rates produce smoother video but use more system resources.")
+				}
+				.pickerStyle(.menu)
+
+				Picker(selection: $videoCodec) {
+					ForEach(CaptureVideoCodec.options) { option in
+						Text(defaultTaggedLabel(option.label, isDefault: option.isDefault)).tag(option)
+					}
+				} label: {
+					HelpLabel(
+						"Video codec",
+						help: "H.264 works on more devices. H.265 gives you better quality at the same file size. Some devices and apps can't play H.265 clips."
+					)
 				}
 				.pickerStyle(.menu)
 			}

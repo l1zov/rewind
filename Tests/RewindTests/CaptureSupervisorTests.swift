@@ -111,6 +111,23 @@ final class CaptureSupervisorTests: XCTestCase {
 		XCTAssertTrue(supervisor.isRunning)
 	}
 
+	func testRestartDuringInitialStartAppliesAfterItFinishes() async {
+		var operations = pipeline.operations
+		let start = operations.start
+		operations.start = { [unowned self] filter in
+			if pipeline.startCalls == 0 { supervisor.restart() }
+			try await start(filter)
+		}
+		supervisor = CaptureSupervisor(operations: operations)
+
+		supervisor.resume()
+		await supervisor.settle()
+
+		XCTAssertEqual(pipeline.startCalls, 2)
+		XCTAssertEqual(pipeline.stopCalls, 1)
+		XCTAssertTrue(supervisor.isRunning)
+	}
+
 	func testStopDuringInFlightStartEndsStopped() async {
 		supervisor.start(contentFilter: nil, userInitiated: true, retryOnFailure: false)
 		try? await Task.sleep(nanoseconds: 1_000_000)

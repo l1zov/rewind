@@ -102,6 +102,7 @@ extension ReplayWriter {
                 videoMode: desiredMode,
                 quality: configuredQuality,
                 frameRate: configuredFrameRate,
+                videoCodec: configuredVideoCodec,
                 recordMicrophone: configuredRecordMicrophone
             )
         } catch {
@@ -137,6 +138,7 @@ extension ReplayWriter {
                 videoMode: configuredVideoMode,
                 quality: configuredQuality,
                 frameRate: configuredFrameRate,
+                videoCodec: configuredVideoCodec,
                 recordMicrophone: configuredRecordMicrophone
             )
         } catch {

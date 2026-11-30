@@ -105,7 +105,7 @@ private final class FakeWriter: SegmentWriter, @unchecked Sendable {
 
 	func configureSegment(
 		outputURL: URL, videoSize _: CGSize, includeAudio _: Bool, audioSettings _: [String: Any]?,
-		quality _: QualityPreset, frameRate _: Int, recordMicrophone _: Bool
+		quality _: QualityPreset, frameRate _: Int, videoCodec _: CaptureVideoCodec, recordMicrophone _: Bool
 	) throws {
 		lock.withLock { url = outputURL }
 	}

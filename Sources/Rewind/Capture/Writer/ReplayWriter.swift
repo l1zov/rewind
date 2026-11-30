@@ -61,6 +61,7 @@ final class ReplayWriter: @unchecked Sendable {
     var configuredVideoMode: VideoMode = .pixelBufferEncode
     var configuredQuality: QualityPreset = .default
     var configuredFrameRate = Constants.defaultFrameRate
+    var configuredVideoCodec: CaptureVideoCodec = .default
     var configuredRecordMicrophone = false
     var includeAudio = false
 
@@ -131,6 +132,7 @@ final class ReplayWriter: @unchecked Sendable {
         videoMode: VideoMode = .pixelBufferEncode,
         quality: QualityPreset = .default,
         frameRate: Int = Constants.defaultFrameRate,
+        videoCodec: CaptureVideoCodec = .default,
         recordMicrophone: Bool = false
     ) throws {
         var configureError: Error?
@@ -144,6 +146,7 @@ final class ReplayWriter: @unchecked Sendable {
                     videoMode: videoMode,
                     quality: quality,
                     frameRate: frameRate,
+                    videoCodec: videoCodec,
                     recordMicrophone: recordMicrophone
                 )
             } catch {
@@ -162,6 +165,7 @@ final class ReplayWriter: @unchecked Sendable {
         videoMode: VideoMode,
         quality: QualityPreset,
         frameRate: Int,
+        videoCodec: CaptureVideoCodec,
         recordMicrophone: Bool
     ) throws {
         guard outputURL.isFileURL else {
@@ -190,12 +194,13 @@ final class ReplayWriter: @unchecked Sendable {
                         for: quality, videoSize: CGSize(width: width, height: height),
                         frameRate: frameRate)
                     AppLog.debug(
-                        .writer, "ReplayWriter.configure codec:", VideoEncoderSettings.codec.rawValue,
+                        .writer, "ReplayWriter.configure codec:", videoCodec.avCodecType.rawValue,
                         "preset:", quality.label,
                         "target bitrate:", String(format: "%.1f", estimatedBitrate), "Mbps")
 
                     let videoSettings = VideoEncoderSettings.outputSettings(
-                        quality: quality, width: width, height: height, frameRate: frameRate)
+                        quality: quality, width: width, height: height, frameRate: frameRate,
+                        codec: videoCodec.avCodecType)
                     let input = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
 
                     let adaptorAttrs: [String: Any] = [
@@ -268,6 +273,7 @@ final class ReplayWriter: @unchecked Sendable {
         self.configuredVideoMode = videoMode
         self.configuredQuality = quality
         self.configuredFrameRate = frameRate
+        self.configuredVideoCodec = videoCodec
         self.configuredRecordMicrophone = recordMicrophone
         self.includeAudio = includeAudio
 
@@ -321,6 +327,7 @@ final class ReplayWriter: @unchecked Sendable {
         configuredVideoMode = .pixelBufferEncode
         configuredQuality = .default
         configuredFrameRate = Constants.defaultFrameRate
+        configuredVideoCodec = .default
         includeAudio = false
         resetRuntimeState(resetReconfigureCount: false)
     }

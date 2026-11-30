@@ -20,6 +20,7 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.replayDuration], 30)
 		XCTAssertEqual(Defaults[.quality], .default)
 		XCTAssertEqual(Defaults[.frameRate], .default)
+		XCTAssertEqual(Defaults[.videoCodec], .h264)
 		XCTAssertEqual(Defaults[.container], .default)
 		XCTAssertEqual(Defaults[.saveFeedbackSound], .default)
 		XCTAssertEqual(Defaults[.hotkey], .default)
@@ -36,10 +37,13 @@ final class SettingsTests: XCTestCase {
 		let quality = try XCTUnwrap(QualityPreset.presets.first { !$0.isDefault })
 		Defaults[.quality] = quality
 		Defaults[.frameRate] = .fps120
+		Defaults[.videoCodec] = .h265
 		Defaults[.errorFeedbackSound] = .pop
 
 		XCTAssertEqual(AppSettings.store.string(forKey: "qualityID"), quality.id)
 		XCTAssertEqual(AppSettings.store.integer(forKey: "frameRate"), 120)
+		XCTAssertEqual(AppSettings.store.string(forKey: "videoCodecID"), "h265")
+		XCTAssertEqual(Defaults[.videoCodec], .h265)
 		XCTAssertEqual(AppSettings.store.string(forKey: "errorFeedbackSoundID"), "pop")
 		XCTAssertEqual(Defaults[.quality], quality)
 	}
