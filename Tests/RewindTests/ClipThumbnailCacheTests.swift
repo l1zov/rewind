@@ -68,6 +68,27 @@ final class ClipThumbnailCacheTests: XCTestCase {
 
 	// - Tests ---
 
+	func testProjectFolderDecodesAFrameAtTheInPoint() async throws {
+		let projectFolder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+		try await TestMedia.writeSegment(to: projectFolder.appendingPathComponent("segment-000.mov"))
+		let project = ClipProject(
+			segmentFileNames: ["segment-000.mov"],
+			inPoint: 0,
+			outPoint: 0.5,
+			audioRoles: [.desktop],
+			desktopVolume: 1,
+			microphoneVolume: 1,
+			desktopMuted: false,
+			microphoneMuted: false)
+		try project.write(to: projectFolder)
+
+		let image = await ClipThumbnailCache.decodeFirstFrame(
+			url: projectFolder, size: ClipThumbnailCache.thumbnailSize)
+		XCTAssertNotNil(image, "A project folder should thumbnail off its rebuilt composition")
+	}
+
+
 	func testGeneratesOnceThenServesFromMemory() async throws {
 		let clip = try makeClip()
 		let recorder = GenerationRecorder()

@@ -9,6 +9,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 	func applicationDidFinishLaunching(_: Notification) {
 		// Segments left behind by a previous quit or crash (can be GBs).
 		LiveSegmentCleanup.removeAll()
+		ProjectStorage.removeIncomplete()
 		compositionRoot.lifecycleController.start()
 	}
 

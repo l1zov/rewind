@@ -154,12 +154,23 @@ final class ClipThumbnailCache {
 	// - Helpers ---
 
 	nonisolated static func decodeFirstFrame(url: URL, size: CGSize) async -> CGImage? {
-		let asset = AVURLAsset(url: url)
+		var asset: AVAsset = AVURLAsset(url: url)
+		var time = CMTime.zero
+		var isDirectory: ObjCBool = false
+		if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
+			isDirectory.boolValue,
+			let project = try? ClipProject.load(from: url),
+			let replay = try? await ReplayComposition.build(
+				segmentURLs: project.segmentURLs(in: url))
+		{
+			asset = replay.composition
+			time = CMTime(seconds: project.inPoint, preferredTimescale: 600)
+		}
 		let generator = AVAssetImageGenerator(asset: asset)
 		generator.appliesPreferredTrackTransform = true
 		generator.maximumSize = size
 		do {
-			return try await generator.image(at: .zero).image
+			return try await generator.image(at: time).image
 		} catch {
 			AppLog.debug(.library, "Thumbnail generation failed for", url.lastPathComponent)
 			return nil

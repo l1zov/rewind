@@ -245,6 +245,79 @@ actor CaptureManager {
         }
     }
 
+    func saveProject(
+        seconds: TimeInterval,
+        desktopAudioVolume: Double = 1,
+        microphoneVolume: Double = 1,
+        projectsFolder: URL = ProjectStorage.defaultFolder
+    ) async throws -> (folder: URL, project: ClipProject) {
+        guard isRunning else { throw CaptureError.noFramesCaptured }
+        guard !isSaving else { throw CaptureError.saveInProgress }
+        isSaving = true
+        defer { isSaving = false }
+
+        AppLog.info(.capture, "Save project start. seconds:", seconds)
+
+        do {
+            try await rotateForSave()
+        } catch {
+            Self.logError("Replay rotation failed", error)
+            throw error
+        }
+
+        var segmentsToUnlock: [ReplaySegment] = []
+        do {
+            let segments = await replayBuffer.latestSegments(totalDuration: seconds)
+            segmentsToUnlock = segments
+            guard !segments.isEmpty else { throw CaptureError.noFramesCaptured }
+
+            let projectFolder = projectsFolder.appendingPathComponent(
+                UUID().uuidString, isDirectory: true)
+            do {
+                let fm = FileManager.default
+                try fm.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+                var clonedURLs: [URL] = []
+                for (index, segment) in segments.enumerated() {
+                    let name = String(format: "segment-%03d.mov", index)
+                    let destination = projectFolder.appendingPathComponent(name)
+                    // copyItem clones on APFS, so the project survives the buffer pruning its originals
+                    try fm.copyItem(at: segment.url, to: destination)
+                    clonedURLs.append(destination)
+                }
+
+                // from the composition, not segment durations: those include the audio tail past the last frame
+                let replay = try await ReplayComposition.build(segmentURLs: clonedURLs)
+                let outPoint = replay.duration.seconds
+                let project = ClipProject(
+                    segmentFileNames: clonedURLs.map(\.lastPathComponent),
+                    inPoint: max(0, outPoint - seconds),
+                    outPoint: outPoint,
+                    audioRoles: ExportAudioMix.roles(
+                        desktop: recordDesktopAudioEnabled,
+                        microphone: recordMicrophoneEnabled),
+                    desktopVolume: desktopAudioVolume.clamped(to: AppSettings.audioGainRange),
+                    microphoneVolume: microphoneVolume.clamped(to: AppSettings.audioGainRange),
+                    desktopMuted: false,
+                    microphoneMuted: false)
+                // written last: removeIncomplete treats a folder without it as a crashed save
+                try project.write(to: projectFolder)
+
+                await replayBuffer.unlockSegments(segmentsToUnlock)
+                AppLog.info(.capture, "Save project success:", projectFolder.lastPathComponent)
+                return (projectFolder, project)
+            } catch {
+                try? FileManager.default.removeItem(at: projectFolder)
+                throw error
+            }
+        } catch {
+            if !segmentsToUnlock.isEmpty {
+                await replayBuffer.unlockSegments(segmentsToUnlock)
+            }
+            Self.logError("Save project failed", error)
+            throw error
+        }
+    }
+
     /// configures the active writer with a new output file
     private func configureActiveWriter() throws {
         guard let size = screenCapture.displaySize else {

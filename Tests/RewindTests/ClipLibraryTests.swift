@@ -182,4 +182,26 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertEqual(saved.first?.id, clip.id)
 		XCTAssertEqual(saved.first?.duration, 27.5)
 	}
+
+	func testDeleteProjectClipRemovesTheWholeFolder() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let projectFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+		try Data("segment".utf8).write(to: projectFolder.appendingPathComponent("segment-000.mov"))
+		try Data("{}".utf8).write(to: projectFolder.appendingPathComponent(ClipProject.manifestFileName))
+		let clip = Clip(url: projectFolder, duration: 5, kind: .project)
+		let store = TestClipStore(fetchResult: .success([clip]))
+
+		let library = ClipLibrary(store: store)
+		await waitForLoadCompletion(library)
+		XCTAssertEqual(library.clips.count, 1, "A project clip's folder counts as its file")
+
+		await library.deleteClip(clip)
+
+		XCTAssertTrue(library.clips.isEmpty)
+		XCTAssertFalse(FileManager.default.fileExists(atPath: projectFolder.path))
+		let deleted = await store.deletedIDs()
+		XCTAssertEqual(deleted, [clip.id])
+	}
 }

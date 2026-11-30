@@ -21,8 +21,8 @@ final class ClipLibrary: ObservableObject {
 		loadTask?.cancel()
 	}
 
-	func addClip(url: URL, duration: TimeInterval) async throws -> Clip {
-		var clip = Clip(url: url, duration: duration)
+	func addClip(url: URL, duration: TimeInterval, kind: Clip.Kind = .file) async throws -> Clip {
+		var clip = Clip(url: url, duration: duration, kind: kind)
 		clip = try await store.save(clip: clip)
 		clips.insert(clip, at: 0)
 		return clip
@@ -152,23 +152,29 @@ actor SQLiteClipStore: ClipStore {
 	private let sqliteTransient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 	private let db: SQLiteHandle
 
-	init(fileManager: FileManager = .default) {
+	init(databaseURL: URL) {
 		decoder = JSONDecoder()
 		encoder = JSONEncoder()
+		dbURL = databaseURL
+		try? FileManager.default.createDirectory(
+			at: databaseURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+		let openedDB = Self.openDB(at: databaseURL)
+		db = SQLiteHandle(pointer: openedDB)
+		Self.createSchema(db: openedDB)
+		Self.migrateSchema(db: openedDB)
+	}
+
+	init(fileManager: FileManager = .default) {
 		let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
 		let folder = base?.appendingPathComponent("Rewind", isDirectory: true)
 			?? fileManager.temporaryDirectory.appendingPathComponent("Rewind", isDirectory: true)
-		dbURL = folder.appendingPathComponent("clips.sqlite")
-		try? fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-		let openedDB = Self.openDB(at: dbURL)
-		db = SQLiteHandle(pointer: openedDB)
-		Self.createSchema(db: openedDB)
+		self.init(databaseURL: folder.appendingPathComponent("clips.sqlite"))
 	}
 
 	func fetchAll() async throws -> [Clip] {
 		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
 		let sql = """
-		SELECT id, url, created_at, duration, tags
+		SELECT id, url, created_at, duration, tags, kind
 		FROM clips
 		ORDER BY created_at DESC;
 		"""
@@ -198,7 +204,9 @@ actor SQLiteClipStore: ClipStore {
 			}
 			let tagsData = Data(tagsString.utf8)
 			let tags = (try? decoder.decode([String].self, from: tagsData)) ?? []
-			results.append(Clip(id: id, url: url, createdAt: createdAt, duration: duration, tags: tags))
+			let kind = sqlite3_column_text(statement, 5)
+				.flatMap { Clip.Kind(rawValue: String(cString: $0)) } ?? .file
+			results.append(Clip(id: id, url: url, createdAt: createdAt, duration: duration, tags: tags, kind: kind))
 		}
 		return results
 	}
@@ -206,8 +214,8 @@ actor SQLiteClipStore: ClipStore {
 	func save(clip: Clip) async throws -> Clip {
 		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
 		let sql = """
-		INSERT OR REPLACE INTO clips (id, url, created_at, duration, tags)
-		VALUES (?, ?, ?, ?, ?);
+		INSERT OR REPLACE INTO clips (id, url, created_at, duration, tags, kind)
+		VALUES (?, ?, ?, ?, ?, ?);
 		"""
 		var statement: OpaquePointer?
 		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -223,6 +231,7 @@ actor SQLiteClipStore: ClipStore {
 		sqlite3_bind_double(statement, 3, clip.createdAt.timeIntervalSince1970)
 		sqlite3_bind_double(statement, 4, clip.duration)
 		bindText(statement, 5, tagsString)
+		bindText(statement, 6, clip.kind.rawValue)
 
 		guard sqlite3_step(statement) == SQLITE_DONE else {
 			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
@@ -262,11 +271,31 @@ actor SQLiteClipStore: ClipStore {
 		  url TEXT NOT NULL,
 		  created_at REAL NOT NULL,
 		  duration REAL NOT NULL,
-		  tags TEXT NOT NULL
+		  tags TEXT NOT NULL,
+		  kind TEXT NOT NULL DEFAULT 'file'
 		);
 		CREATE INDEX IF NOT EXISTS clips_created_at_idx ON clips(created_at DESC);
 		"""
 		sqlite3_exec(db, sql, nil, nil, nil)
+	}
+
+	private static func migrateSchema(db: OpaquePointer?) {
+		guard let db else { return }
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, "PRAGMA table_info(clips)", -1, &statement, nil) == SQLITE_OK else {
+			return
+		}
+		defer { sqlite3_finalize(statement) }
+		var hasKind = false
+		while sqlite3_step(statement) == SQLITE_ROW {
+			if let name = sqlite3_column_text(statement, 1), String(cString: name) == "kind" {
+				hasKind = true
+			}
+		}
+		if !hasKind {
+			sqlite3_exec(
+				db, "ALTER TABLE clips ADD COLUMN kind TEXT NOT NULL DEFAULT 'file'", nil, nil, nil)
+		}
 	}
 
 	private func sqliteErrorMessage(_ db: OpaquePointer?) -> String {

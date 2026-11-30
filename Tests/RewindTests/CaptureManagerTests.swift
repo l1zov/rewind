@@ -92,6 +92,12 @@ private final class FakeWriter: SegmentWriter, @unchecked Sendable {
 	private var _appends = (video: 0, audio: 0, mic: 0)
 	var appends: (video: Int, audio: Int, mic: Int) { lock.withLock { _appends } }
 
+	private var _fileToProduce: URL?
+	var fileToProduce: URL? {
+		get { lock.withLock { _fileToProduce } }
+		set { lock.withLock { _fileToProduce = newValue } }
+	}
+
 	init(index: Int, behavior: @escaping @Sendable (Int) async throws -> Void) {
 		self.index = index
 		self.behavior = behavior
@@ -107,6 +113,9 @@ private final class FakeWriter: SegmentWriter, @unchecked Sendable {
 	func finishWriting() async throws -> URL {
 		try await behavior(index)
 		guard let url = lock.withLock({ url }) else { throw CaptureError.writerUnavailable }
+		if let source = fileToProduce {
+			try FileManager.default.copyItem(at: source, to: url)
+		}
 		return url
 	}
 
@@ -383,6 +392,70 @@ final class CaptureManagerTests: XCTestCase {
 
 		XCTAssertTrue(restarted.fired)
 		XCTAssertEqual(source.startCalls, 2)
+		await manager.stop()
+	}
+
+	private func makeTempFolder(_ label: String = "CaptureManagerTests") throws -> URL {
+		let folder = FileManager.default.temporaryDirectory
+			.appendingPathComponent("\(label)-\(UUID().uuidString)", isDirectory: true)
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		return folder
+	}
+
+	func testSaveProjectClonesSegmentsAndWritesManifest() async throws {
+		let scratch = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: scratch) }
+		let projectsFolder = scratch.appendingPathComponent("Projects", isDirectory: true)
+		let fixture = try await TestMedia.writeSegment(
+			to: scratch.appendingPathComponent("fixture.mov"), seconds: 0.5)
+
+		let writers = WriterLog()
+		let manager = makeManager(writers: writers)
+		try await start(manager)
+		try XCTUnwrap(writers.writer(1)).fileToProduce = fixture
+
+		let (folder, project) = try await manager.saveProject(seconds: 0.5, projectsFolder: projectsFolder)
+
+		let contents = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+		XCTAssertEqual(Set(contents), Set(["segment-000.mov", ClipProject.manifestFileName]))
+		XCTAssertEqual(project.segmentFileNames, ["segment-000.mov"])
+		XCTAssertEqual(project.audioRoles, [.desktop])
+		XCTAssertFalse(project.desktopMuted)
+		XCTAssertFalse(project.microphoneMuted)
+
+		let loaded = try ClipProject.load(from: folder)
+		XCTAssertEqual(loaded, project)
+
+		let rebuilt = try await ReplayComposition.build(segmentURLs: project.segmentURLs(in: folder))
+		XCTAssertGreaterThan(project.outPoint, 0)
+		XCTAssertEqual(project.outPoint, rebuilt.duration.seconds, accuracy: 0.001)
+		XCTAssertEqual(project.inPoint, max(0, project.outPoint - 0.5), accuracy: 0.001)
+
+		for url in await manager.bufferedSegmentURLs() {
+			try FileManager.default.removeItem(at: url)
+		}
+		let rebuiltAfterPrune = try await ReplayComposition.build(
+			segmentURLs: project.segmentURLs(in: folder))
+		XCTAssertEqual(rebuiltAfterPrune.duration.seconds, project.outPoint, accuracy: 0.001)
+
+		await manager.stop()
+	}
+
+	func testSaveProjectFailsCleanlyWhenThereIsNothingToSave() async throws {
+		let projectsFolder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: projectsFolder) }
+		let manager = makeManager { _ in throw CaptureError.noFramesCaptured }
+		try await start(manager)
+
+		do {
+			_ = try await manager.saveProject(seconds: 10, projectsFolder: projectsFolder)
+			XCTFail("Expected noFramesCaptured with an empty buffer")
+		} catch {
+			XCTAssertEqual(error as? CaptureError, .noFramesCaptured)
+		}
+
+		let leftovers = try FileManager.default.contentsOfDirectory(atPath: projectsFolder.path)
+		XCTAssertTrue(leftovers.isEmpty, "A failed save must not leave a project folder behind")
 		await manager.stop()
 	}
 }
