@@ -53,10 +53,10 @@ struct ExportAudioMix: Equatable {
 		gain(forTrack: index) / outputGain
 	}
 
-	/// Mixing is needed to fold several tracks into one, or to change the level of a
-	/// single one. A lone track at full volume is left untouched (no audio re-encode).
+	/// Any audio is re-encoded, even a lone track at full volume: passthrough splices each
+	/// segment's AAC mid-packet, and ffmpeg-based players (Chrome, so Discord) snap every
+	/// splice to a packet boundary, shifting that stretch of audio by up to ~21ms.
 	func needsMixdown(trackCount: Int) -> Bool {
-		if trackCount > 1 { return true }
-		return trackCount == 1 && gain(forTrack: 0) != 1
+		trackCount > 0
 	}
 }

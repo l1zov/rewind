@@ -31,17 +31,10 @@ final class ExportAudioMixTests: XCTestCase {
 			"An unrecorded source's boost doesn't count")
 	}
 
-	func testMixdownIsNeededForMultipleTracksOrAChangedLevel() {
+	func testAnyAudioIsMixedDown() {
 		XCTAssertTrue(ExportAudioMix.unity.needsMixdown(trackCount: 2))
-		XCTAssertFalse(ExportAudioMix.unity.needsMixdown(trackCount: 1))
+		XCTAssertTrue(ExportAudioMix.unity.needsMixdown(trackCount: 1), "A lone unity track is re-encoded too, so segment joins stay sample-exact")
 		XCTAssertFalse(ExportAudioMix.unity.needsMixdown(trackCount: 0))
-
-		let quieter = ExportAudioMix(roles: [.desktop], desktopVolume: 0.5, microphoneVolume: 1)
-		XCTAssertTrue(quieter.needsMixdown(trackCount: 1))
-		let louder = ExportAudioMix(roles: [.desktop], desktopVolume: 1.5, microphoneVolume: 1)
-		XCTAssertTrue(louder.needsMixdown(trackCount: 1))
-		let micOnly = ExportAudioMix(roles: [.microphone], desktopVolume: 0.1, microphoneVolume: 1)
-		XCTAssertFalse(micOnly.needsMixdown(trackCount: 1), "Desktop level is irrelevant when only the mic is recorded")
 	}
 
 	func testReconciledFallsBackToUnityWhenTrackCountDoesNotMatchRoles() {

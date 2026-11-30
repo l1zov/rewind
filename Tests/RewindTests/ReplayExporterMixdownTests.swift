@@ -281,13 +281,13 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let directory = try makeTempDirectory()
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let twoTrack = try await makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
-		let oneTrack = try await makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: nil)
+		let silent = try await makeSegment(in: directory, desktopAmplitude: nil, micAmplitude: nil)
 
 		let mixed = try await ReplayExporter().export(
 			segments: [twoTrack], seconds: 3, container: .mp4,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: mixed) }
-		let passthrough = try await ReplayExporter().export(segments: [oneTrack], seconds: 3, container: .mp4)
+		let passthrough = try await ReplayExporter().export(segments: [silent], seconds: 3, container: .mp4)
 		defer { try? FileManager.default.removeItem(at: passthrough) }
 
 		XCTAssertTrue(try hasIndexAtFront(mixed), "mixdown path: moov must precede mdat")
