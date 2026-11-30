@@ -12,73 +12,9 @@ struct ReplayExporter {
     ) async throws -> URL {
         guard !segments.isEmpty else { throw CaptureError.noFramesCaptured }
 
-        let composition = AVMutableComposition()
-        let videoTrack = composition.addMutableTrack(
-            withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid)
-        var audioTracks: [AVMutableCompositionTrack] = []
-
-        var cursor = CMTime.zero
-        var appliedTransform = false
-        for segment in segments {
-            let asset = AVURLAsset(url: segment.url)
-            _ = try await asset.load(.tracks)
-            let assetDuration = try await asset.load(.duration)
-
-            let sourceVideo = try await asset.loadTracks(withMediaType: .video).first
-            let sourceAudioTracks = try await asset.loadTracks(withMediaType: .audio)
-
-            while audioTracks.count < sourceAudioTracks.count {
-                if let newTrack = composition.addMutableTrack(
-                    withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-                {
-                    audioTracks.append(newTrack)
-                } else {
-                    break
-                }
-            }
-
-            var videoTimeRange: CMTimeRange? = nil
-            if let sourceVideo, let videoTrack {
-                let tr = try await sourceVideo.load(.timeRange)
-                if tr.duration.isValid && tr.duration > .zero {
-                    videoTimeRange = tr
-                    try videoTrack.insertTimeRange(tr, of: sourceVideo, at: cursor)
-                    if !appliedTransform {
-                        let transform = try await sourceVideo.load(.preferredTransform)
-                        videoTrack.preferredTransform = transform
-                        appliedTransform = true
-                    }
-                }
-            }
-
-            for (index, sourceAudio) in sourceAudioTracks.enumerated() {
-                if index < audioTracks.count {
-                    let audioTR = try await sourceAudio.load(.timeRange)
-                    let insertTR: CMTimeRange
-                    if let videoTimeRange {
-                        let audioStart = max(audioTR.start, videoTimeRange.start)
-                        let audioEnd = min(audioTR.end, videoTimeRange.end)
-                        let dur = audioEnd > audioStart ? CMTimeSubtract(audioEnd, audioStart) : videoTimeRange.duration
-                        insertTR = CMTimeRange(start: audioStart, duration: dur)
-                    } else {
-                        insertTR = audioTR
-                    }
-                    if insertTR.duration.isValid && insertTR.duration > .zero {
-                        try audioTracks[index].insertTimeRange(insertTR, of: sourceAudio, at: cursor)
-                    }
-                }
-            }
-
-            let stepDuration = videoTimeRange?.duration ?? assetDuration
-            if stepDuration.isValid && stepDuration > .zero {
-                cursor = cursor + stepDuration
-            }
-        }
-
+        let replay = try await ReplayComposition.build(segmentURLs: segments.map(\.url))
+        let cursor = replay.duration
         let totalSeconds = cursor.seconds
-        guard totalSeconds.isFinite, totalSeconds > 0 else {
-            throw CaptureError.noFramesCaptured
-        }
         let clipSeconds = max(0, min(seconds, totalSeconds))
         guard clipSeconds > 0 else {
             throw CaptureError.noFramesCaptured
@@ -88,7 +24,15 @@ struct ReplayExporter {
             seconds: max(totalSeconds - clipSeconds, 0), preferredTimescale: timescale)
         let timeRange = CMTimeRange(
             start: startTime, duration: CMTime(seconds: clipSeconds, preferredTimescale: timescale))
+        return try await export(replay, timeRange: timeRange, container: container, audioMix: audioMix)
+    }
 
+    func export(
+        _ replay: ReplayComposition,
+        timeRange: CMTimeRange,
+        container: CaptureContainer,
+        audioMix: ExportAudioMix = .unity
+    ) async throws -> URL {
         let folder = ClipStorageLocation.current()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let exportURL = folder.appendingPathComponent(
@@ -96,15 +40,15 @@ struct ReplayExporter {
         try? FileManager.default.removeItem(at: exportURL)
 
         do {
-            let reconciledMix = audioMix.reconciled(trackCount: audioTracks.count)
+            let reconciledMix = audioMix.reconciled(trackCount: replay.audioTrackCount)
             if reconciledMix != audioMix {
                 AppLog.error(
                     .capture,
-                    "Audio roles (\(audioMix.roles.count)) don't match recorded tracks (\(audioTracks.count)); using unity gain")
+                    "Audio roles (\(audioMix.roles.count)) don't match recorded tracks (\(replay.audioTrackCount)); using unity gain")
             }
-            if reconciledMix.needsMixdown(trackCount: audioTracks.count) {
+            if reconciledMix.needsMixdown(trackCount: replay.audioTrackCount) {
                 return try await exportWithMixdown(
-                    asset: composition,
+                    asset: replay.composition,
                     timeRange: timeRange,
                     outputURL: exportURL,
                     container: container,
@@ -112,7 +56,7 @@ struct ReplayExporter {
                 )
             }
             return try await exportWithPassthrough(
-                asset: composition,
+                asset: replay.composition,
                 timeRange: timeRange,
                 outputURL: exportURL,
                 container: container
