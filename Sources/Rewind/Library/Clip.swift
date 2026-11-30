@@ -16,6 +16,20 @@ struct Clip: Identifiable, Codable {
 
 	var isFavorite: Bool { tags.contains("favorite") }
 
+	var title: String {
+		switch kind {
+		case .file: url.deletingPathExtension().lastPathComponent
+		case .draft: "Rewind \(Self.draftTitleFormatter.string(from: createdAt))"
+		}
+	}
+
+	private static let draftTitleFormatter: DateFormatter = {
+		let formatter = DateFormatter()
+		formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+		formatter.timeZone = .autoupdatingCurrent
+		return formatter
+	}()
+
 	init(id: UUID, url: URL, createdAt: Date, duration: TimeInterval, tags: [String] = [], kind: Kind = .file) {
 		self.id = id
 		self.url = url

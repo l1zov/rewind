@@ -139,6 +139,7 @@ struct ClipCard: View {
 	@State private var showDeleteConfirmation = false
 
 	var body: some View {
+		let title = clip.title
 		VStack {
 			ZStack(alignment: .bottomTrailing) {
 				if let thumbnail = thumbnail {
@@ -180,8 +181,10 @@ struct ClipCard: View {
 			.aspectRatio(16 / 9, contentMode: .fit)
 			.cornerRadius(8)
 
-			Text(clip.createdAt, style: .date)
+			Text(title)
 				.font(.caption)
+				.lineLimit(1)
+				.help(title)
 		}
 		.confirmationDialog(
 			clip.kind == .draft ? "Delete this draft?" : "Delete this clip?",

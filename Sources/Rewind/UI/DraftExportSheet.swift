@@ -26,9 +26,7 @@ struct DraftExportSheet: View {
 		self.appState = appState
 		self.revealInFinder = revealInFinder
 		self.playbackAsset = playbackAsset
-		let formatter = DateFormatter()
-		formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
-		_name = State(initialValue: "Rewind \(formatter.string(from: clip.createdAt))")
+		_name = State(initialValue: clip.title)
 	}
 
 	private var encoding: DraftExportEncoding {
