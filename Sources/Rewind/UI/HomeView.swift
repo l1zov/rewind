@@ -171,6 +171,7 @@ struct TrimEditorView: View {
 	@State private var uploadSuccess = false
 	@State private var uploadFailed = false
 	@State private var isTrimming = false
+	@State private var isExporting = false
 	/// Key kept from when Litterbox was the only host with an expiry choice.
 	@AppStorage("litterboxExpiration") private var uploadExpiration = "72h"
 	@State private var uploadTask: Task<Void, Never>?
@@ -195,7 +196,7 @@ struct TrimEditorView: View {
 						}
 					}
 				}
-				.disabled(isTrimming)
+				.disabled(isTrimming || isExporting)
 			}
 			if let project, project.audioRoles.contains(.desktop) {
 				ToolbarItem {
@@ -205,6 +206,7 @@ struct TrimEditorView: View {
 						Image(systemName: project.desktopMuted ? "speaker.slash" : "speaker.wave.2")
 					}
 					.help("Desktop Audio")
+					.disabled(isExporting)
 				}
 			}
 			if let project, project.audioRoles.contains(.microphone) {
@@ -215,13 +217,31 @@ struct TrimEditorView: View {
 						Image(systemName: project.microphoneMuted ? "mic.slash" : "mic")
 					}
 					.help("Microphone")
+					.disabled(isExporting)
+				}
+			}
+			if project != nil {
+				ToolbarItem {
+					Button {
+						Task { @MainActor in
+							_ = await materializedURL()
+						}
+					} label: {
+						Image(systemName: "square.and.arrow.down")
+					}
+					.help("Export")
+					.disabled(isExporting)
 				}
 			}
 			ToolbarItem {
 				HStack {
 					Menu {
 						Button("Copy to clipboard") {
-							copyClipToPasteboard(clip.url)
+							Task { @MainActor in
+								if let url = await materializedURL() {
+									copyClipToPasteboard(url)
+								}
+							}
 						}
 
 						ForEach(ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)) { provider in
@@ -233,19 +253,27 @@ struct TrimEditorView: View {
 										}
 									}
 									Button("Upload") {
-										uploadClip(clip.url, provider: provider)
+										Task { @MainActor in
+											if let url = await materializedURL() {
+												uploadClip(url, provider: provider)
+											}
+										}
 									}
 								}
 							} else {
 								Button("Upload to \(provider.displayName)") {
-									uploadClip(clip.url, provider: provider)
+									Task { @MainActor in
+										if let url = await materializedURL() {
+											uploadClip(url, provider: provider)
+										}
+									}
 								}
 							}
 						}
 					} label: {
 						Label("Share", systemImage: "square.and.arrow.up")
 					}
-					.disabled(isUploading || clip.kind == .project)
+					.disabled(isUploading || isExporting)
 					.popover(isPresented: $showProgressPopover, arrowEdge: .bottom) {
 						VStack(spacing: 16) {
 							if uploadSuccess {
@@ -375,6 +403,27 @@ struct TrimEditorView: View {
 				}
 			}
 			isTrimming = false
+		}
+	}
+
+	private func materializedURL() async -> URL? {
+		guard clip.kind == .project else { return clip.url }
+		guard !isExporting else { return nil }
+		isExporting = true
+		defer { isExporting = false }
+		do {
+			let url = try await appState.fileURL(for: clip)
+			if let converted = appState.clipLibrary.clips.first(where: { $0.id == clip.id }) {
+				clip = converted
+			}
+			// the folder the composition read from is gone now
+			project = nil
+			playerView.player = AVPlayer(url: url)
+			playerView.showsSharingServiceButton = true
+			return url
+		} catch {
+			AppLog.error(.library, "Failed to render project:", error)
+			return nil
 		}
 	}
 

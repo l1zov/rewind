@@ -46,6 +46,24 @@ enum ProjectStorage {
 	}
 
 	@discardableResult
+	static func removeUnreferenced(in folder: URL, keeping referenced: Set<String>, createdBefore cutoff: Date) -> Int {
+		let fileManager = FileManager.default
+		guard let urls = try? fileManager.contentsOfDirectory(
+			at: folder, includingPropertiesForKeys: [.isDirectoryKey, .creationDateKey])
+		else { return 0 }
+		var removed = 0
+		for url in urls {
+			let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .creationDateKey])
+			guard values?.isDirectory == true,
+				!referenced.contains(url.resolvingSymlinksInPath().path),
+				let created = values?.creationDate, created < cutoff
+			else { continue }
+			if (try? fileManager.removeItem(at: url)) != nil { removed += 1 }
+		}
+		return removed
+	}
+
+	@discardableResult
 	static func removeIncomplete(in folder: URL = defaultFolder) -> Int {
 		let fileManager = FileManager.default
 		guard let urls = try? fileManager.contentsOfDirectory(

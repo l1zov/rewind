@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import SQLite3
 
@@ -8,10 +9,14 @@ final class ClipLibrary: ObservableObject {
 	@Published private(set) var loadError: Error?
 
 	private let store: ClipStore
+	private let projectsFolder: URL
+	private let loadStartedAt = Date()
 	private var loadTask: Task<Void, Never>?
+	private var exportsInFlight: [UUID: Task<Clip, Error>] = [:]
 
-	init(store: ClipStore = SQLiteClipStore()) {
+	init(store: ClipStore = SQLiteClipStore(), projectsFolder: URL = ProjectStorage.defaultFolder) {
 		self.store = store
+		self.projectsFolder = projectsFolder
 		loadTask = Task { [weak self] in
 			await self?.load()
 		}
@@ -26,6 +31,59 @@ final class ClipLibrary: ObservableObject {
 		clip = try await store.save(clip: clip)
 		clips.insert(clip, at: 0)
 		return clip
+	}
+
+	func exportProject(_ clip: Clip, container: CaptureContainer) async throws -> Clip {
+		guard clip.kind == .project else { return clip }
+		if let existing = exportsInFlight[clip.id] {
+			return try await existing.value
+		}
+		let task = Task<Clip, Error> { [self] in
+			try await exportProjectNow(clip, container: container)
+		}
+		exportsInFlight[clip.id] = task
+		defer { exportsInFlight[clip.id] = nil }
+		return try await task.value
+	}
+
+	private func exportProjectNow(_ clip: Clip, container: CaptureContainer) async throws -> Clip {
+		let project = try ClipProject.load(from: clip.url)
+		let replay = try await ReplayComposition.build(
+			segmentURLs: project.segmentURLs(in: clip.url))
+		let start = CMTime(seconds: project.inPoint, preferredTimescale: 600)
+		let end = CMTime(seconds: min(project.outPoint, replay.duration.seconds), preferredTimescale: 600)
+		let renderedURL = try await ReplayExporter().export(
+			replay,
+			timeRange: CMTimeRange(start: start, end: end),
+			container: container,
+			audioMix: project.audioMix)
+
+		var rendered = clip
+		rendered.kind = .file
+		rendered.url = renderedURL
+		if let duration = try? await AVURLAsset(url: renderedURL).load(.duration),
+			duration.seconds.isFinite, duration.seconds > 0
+		{
+			rendered.duration = duration.seconds
+		} else {
+			rendered.duration = project.duration
+		}
+		do {
+			rendered = try await store.save(clip: rendered)
+		} catch {
+			try? FileManager.default.removeItem(at: renderedURL)
+			throw error
+		}
+		if let idx = clips.firstIndex(where: { $0.id == rendered.id }) {
+			clips[idx] = rendered
+		}
+		ClipThumbnailCache.shared.invalidate(clipID: clip.id)
+		do {
+			try FileManager.default.removeItem(at: clip.url)
+		} catch {
+			AppLog.error(.library, "Exported clip but failed to remove project folder:", error)
+		}
+		return rendered
 	}
 
 	// manifest first: it's the source of truth for projects
@@ -92,6 +150,12 @@ final class ClipLibrary: ObservableObject {
 		loadError = nil
 		do {
 			clips = await pruningMissingFiles(from: try await store.fetchAll())
+			let referenced = Set(clips.lazy
+				.filter { $0.kind == .project }
+				.map { $0.url.standardizedFileURL.resolvingSymlinksInPath().path })
+			// the cutoff spares folders a save created after this load started
+			ProjectStorage.removeUnreferenced(
+				in: projectsFolder, keeping: referenced, createdBefore: loadStartedAt)
 		} catch {
 			loadError = error
 			clips = []

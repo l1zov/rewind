@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 @testable import Rewind
 import XCTest
@@ -142,6 +143,42 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertNotNil(library.loadError)
 	}
 
+	func testSuccessfulLoadSweepsUnreferencedProjectFolders() async throws {
+		let projectsDir = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: projectsDir) }
+		let referenced = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		let orphan = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		for folder in [referenced, orphan] {
+			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+			try Data("{}".utf8).write(to: folder.appendingPathComponent(ClipProject.manifestFileName))
+		}
+		let clip = Clip(url: referenced, duration: 5, kind: .project)
+		let store = TestClipStore(fetchResult: .success([clip]))
+
+		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		await waitForLoadCompletion(library)
+
+		XCTAssertNil(library.loadError)
+		XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+		XCTAssertTrue(FileManager.default.fileExists(atPath: referenced.path))
+		XCTAssertEqual(library.clips.map(\.id), [clip.id])
+	}
+
+	func testFailedLoadLeavesProjectFoldersAlone() async throws {
+		let projectsDir = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: projectsDir) }
+		let orphan = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+		let store = TestClipStore(fetchResult: .failure(ClipLibraryTestError.fetchFailed))
+
+		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		await waitForLoadCompletion(library)
+
+		XCTAssertNotNil(library.loadError)
+		XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path),
+			"A failed fetch must not sweep: with no rows, every folder looks unreferenced")
+	}
+
 	func testDeleteClipRemovesFileRowAndPublishedEntry() async throws {
 		let fileURL = try makeClipFileInMovies()
 		defer { try? FileManager.default.removeItem(at: fileURL) }
@@ -236,5 +273,140 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertEqual(saved.first?.duration, 9)
 		XCTAssertEqual(library.clips.count, 1)
 		XCTAssertEqual(library.clips.first?.duration, 9)
+	}
+
+	// - exportProject ---
+
+	private func clipsFolderContents() throws -> Set<String> {
+		try FileManager.default.createDirectory(
+			at: ClipStorageLocation.current(), withIntermediateDirectories: true)
+		return Set(try FileManager.default.contentsOfDirectory(atPath: ClipStorageLocation.current().path))
+	}
+
+	/// Real 2-track project folder in `directory`; the library gets an empty temp
+	/// projectsFolder so the load-time sweep can't touch the fixture.
+	private func makeProjectFixture(
+		in directory: URL, inPoint: Double = 1, outPoint: Double = 4,
+		desktopMuted: Bool = false, microphoneMuted: Bool = false,
+		tags: [String] = []
+	) async throws -> (clip: Clip, library: ClipLibrary, store: TestClipStore, folder: URL) {
+		let segment = try await TestMedia.makeSegment(
+			in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
+		let folder = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		try FileManager.default.moveItem(
+			at: segment.url, to: folder.appendingPathComponent("segment-000.mov"))
+		let project = ClipProject(
+			segmentFileNames: ["segment-000.mov"],
+			inPoint: inPoint, outPoint: outPoint,
+			audioRoles: [.desktop, .microphone],
+			desktopVolume: 1, microphoneVolume: 1,
+			desktopMuted: desktopMuted, microphoneMuted: microphoneMuted)
+		try project.write(to: folder)
+		let clip = Clip(url: folder, duration: project.duration, tags: tags, kind: .project)
+		let store = TestClipStore(fetchResult: .success([clip]))
+		let projectsDir = try makeTempFolder()
+		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		await waitForLoadCompletion(library)
+		return (clip, library, store, folder)
+	}
+
+	func testExportProjectRendersMutedMixAndRemovesFolder() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let (clip, library, store, projectFolder) = try await makeProjectFixture(
+			in: folder, desktopMuted: true, tags: ["favorite"])
+
+		let exported = try await library.exportProject(clip, container: .mov)
+		defer { try? FileManager.default.removeItem(at: exported.url) }
+
+		XCTAssertEqual(exported.id, clip.id)
+		XCTAssertEqual(exported.createdAt, clip.createdAt)
+		XCTAssertEqual(exported.kind, .file)
+		XCTAssertEqual(exported.tags, ["favorite"])
+		XCTAssertTrue(FileManager.default.fileExists(atPath: exported.url.path))
+
+		let asset = AVURLAsset(url: exported.url)
+		let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+		XCTAssertEqual(audioTracks.count, 1)
+		let duration = try await asset.load(.duration).seconds
+		XCTAssertEqual(duration, 3, accuracy: 0.15)
+		XCTAssertEqual(exported.duration, duration, accuracy: 0.05)
+		// desktop muted: what remains is the mic tone alone (440+880 mixed would read higher)
+		let level = try await TestMedia.rms(of: exported.url)
+		XCTAssertEqual(level, 0.354, accuracy: 0.08)
+
+		XCTAssertFalse(FileManager.default.fileExists(atPath: projectFolder.path))
+		XCTAssertEqual(library.clips.count, 1)
+		XCTAssertEqual(library.clips.first?.kind, .file)
+		XCTAssertEqual(library.clips.first?.url, exported.url)
+		let saved = await store.savedClips()
+		XCTAssertEqual(saved.count, 1)
+		XCTAssertEqual(saved.first?.kind, .file)
+	}
+
+	func testExportProjectWithBothTracksMutedYieldsSilence() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let (clip, library, _, _) = try await makeProjectFixture(
+			in: folder, desktopMuted: true, microphoneMuted: true)
+
+		let exported = try await library.exportProject(clip, container: .mov)
+		defer { try? FileManager.default.removeItem(at: exported.url) }
+
+		let level = try await TestMedia.rms(of: exported.url)
+		XCTAssertLessThan(level, 0.01)
+	}
+
+	func testConcurrentExportsShareOneRender() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let (clip, library, _, _) = try await makeProjectFixture(in: folder)
+
+		let before = try clipsFolderContents()
+		async let first = library.exportProject(clip, container: .mov)
+		async let second = library.exportProject(clip, container: .mov)
+		let (a, b) = try await (first, second)
+		defer { try? FileManager.default.removeItem(at: a.url) }
+
+		XCTAssertEqual(a.id, b.id)
+		XCTAssertEqual(a.url, b.url)
+		let newFiles = try clipsFolderContents().subtracting(before)
+		XCTAssertEqual(newFiles.count, 1, "Back-to-back exports render once")
+	}
+
+	func testExportProjectFailureLeavesEverythingUntouched() async throws {
+		let folder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: folder) }
+		let (clip, library, _, projectFolder) = try await makeProjectFixture(in: folder)
+		try FileManager.default.removeItem(at: projectFolder.appendingPathComponent("segment-000.mov"))
+
+		let before = try clipsFolderContents()
+		do {
+			_ = try await library.exportProject(clip, container: .mov)
+			XCTFail("Exporting a project with a missing segment must throw")
+		} catch {}
+
+		XCTAssertTrue(FileManager.default.fileExists(
+			atPath: projectFolder.appendingPathComponent(ClipProject.manifestFileName).path))
+		XCTAssertEqual(library.clips.first?.kind, .project)
+		XCTAssertEqual(library.clips.first?.url, projectFolder)
+		let newFiles = try clipsFolderContents().subtracting(before)
+		XCTAssertTrue(newFiles.isEmpty, "A failed render must not leave a partial file")
+	}
+
+	func testExportProjectOnFileClipReturnsItUnchanged() async throws {
+		let fileURL = try makeClipFileInMovies()
+		defer { try? FileManager.default.removeItem(at: fileURL) }
+		let clip = Clip(url: fileURL, duration: 7)
+		let store = TestClipStore(fetchResult: .success([clip]))
+		let library = ClipLibrary(store: store)
+		await waitForLoadCompletion(library)
+
+		let returned = try await library.exportProject(clip, container: .mov)
+
+		XCTAssertEqual(returned.id, clip.id)
+		XCTAssertEqual(returned.url, clip.url)
+		XCTAssertEqual(returned.kind, .file)
 	}
 }

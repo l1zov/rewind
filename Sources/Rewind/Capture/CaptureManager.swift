@@ -33,7 +33,6 @@ actor CaptureManager {
     private let rotation = AsyncMutex()
     private var consecutiveRotationFailures = 0
     private let replayBuffer = ReplayBuffer()
-    private let exporter = ReplayExporter()
     private var isRunning = false
     private var isSaving = false
     private var rotationTask: Task<Void, Never>?
@@ -191,58 +190,6 @@ actor CaptureManager {
     /// URLs of the finished segments currently held in the replay buffer, oldest first.
     func bufferedSegmentURLs() async -> [URL] {
         await replayBuffer.segmentURLs()
-    }
-
-    func saveReplay(
-        seconds: TimeInterval,
-        container: CaptureContainer = .default,
-        desktopAudioVolume: Double = 1,
-        microphoneVolume: Double = 1
-    ) async throws -> URL {
-        guard isRunning else { throw CaptureError.noFramesCaptured }
-        guard !isSaving else { throw CaptureError.saveInProgress }
-        isSaving = true
-        defer { isSaving = false }
-
-        AppLog.info(.capture, "Save replay start. seconds:", seconds)
-
-
-        // Rotating, validating and buffering the finished segment happens as one
-        // serialized step, so a save that lands next to a timer rotation can't
-        // interleave with it.
-        do {
-            try await rotateForSave()
-        } catch {
-            Self.logError("Replay rotation failed", error)
-            throw error
-        }
-
-        var segmentsToUnlock: [ReplaySegment] = []
-        do {
-            let segments = await replayBuffer.latestSegments(totalDuration: seconds)
-            segmentsToUnlock = segments
-
-            // Mic and desktop audio are recorded as separate tracks; the clip folds
-            // them into one so every player (Discord included) plays both.
-            let audioMix = ExportAudioMix(
-                roles: ExportAudioMix.roles(
-                    desktop: recordDesktopAudioEnabled, microphone: recordMicrophoneEnabled),
-                desktopVolume: desktopAudioVolume,
-                microphoneVolume: microphoneVolume)
-            let exportURL = try await exporter.export(
-                segments: segments, seconds: seconds, container: container, audioMix: audioMix)
-
-            await replayBuffer.unlockSegments(segmentsToUnlock)
-            AppLog.info(.capture, "Save replay success:", exportURL.lastPathComponent)
-            return exportURL
-        } catch {
-            // Always unlock segments on failure
-            if !segmentsToUnlock.isEmpty {
-                await replayBuffer.unlockSegments(segmentsToUnlock)
-            }
-            Self.logError("Export failed", error)
-            throw error
-        }
     }
 
     func saveProject(

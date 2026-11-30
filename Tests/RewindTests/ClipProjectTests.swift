@@ -79,4 +79,35 @@ final class ClipProjectTests: XCTestCase {
 			.appendingPathComponent("ClipProjectTests-missing-\(UUID().uuidString)")
 		XCTAssertEqual(ProjectStorage.removeIncomplete(in: missing), 0)
 	}
+
+	func testRemoveUnreferencedDeletesOnlyUnreferencedOldFolders() throws {
+		let root = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: root) }
+
+		let referenced = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: referenced, withIntermediateDirectories: true)
+		try makeProject().write(to: referenced)
+
+		let orphan = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
+		try makeProject().write(to: orphan)
+
+		let keeping: Set<String> = [referenced.standardizedFileURL.resolvingSymlinksInPath().path]
+		XCTAssertEqual(
+			ProjectStorage.removeUnreferenced(in: root, keeping: keeping, createdBefore: .distantFuture), 1)
+		XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
+		XCTAssertTrue(FileManager.default.fileExists(atPath: referenced.path))
+	}
+
+	func testRemoveUnreferencedKeepsFoldersCreatedAtOrAfterTheCutoff() throws {
+		let root = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: root) }
+
+		let fresh = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+		try FileManager.default.createDirectory(at: fresh, withIntermediateDirectories: true)
+
+		XCTAssertEqual(
+			ProjectStorage.removeUnreferenced(in: root, keeping: [], createdBefore: .distantPast), 0)
+		XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+	}
 }

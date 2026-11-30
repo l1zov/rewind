@@ -214,11 +214,24 @@ struct MenuBarView: View {
 
 	private func showLastClipInFinder() {
 		guard let clip = appState.lastClip ?? appState.clipLibrary.clips.first else { return }
+		if clip.kind == .project {
+			Task { @MainActor in
+				do {
+					revealInFinder(try await appState.fileURL(for: clip))
+				} catch {
+					AppLog.error(.app, "Failed to render project for reveal:", error)
+				}
+			}
+			return
+		}
+		revealInFinder(clip.url)
+	}
 
+	private func revealInFinder(_ url: URL) {
 		let scriptSource = """
 		tell application "Finder"
 		    activate
-		    reveal POSIX file "\(clip.url.path)"
+		    reveal POSIX file "\(url.path)"
 		end tell
 		"""
 
@@ -231,7 +244,7 @@ struct MenuBarView: View {
 		}
 
 		// fallback
-		NSWorkspace.shared.activateFileViewerSelecting([clip.url])
+		NSWorkspace.shared.activateFileViewerSelecting([url])
 		if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
 			finder.activate()
 		}

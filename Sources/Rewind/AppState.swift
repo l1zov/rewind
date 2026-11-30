@@ -454,14 +454,13 @@ final class AppState: ObservableObject {
 
 	private func saveReplayAsync() async {
 		do {
-			let url = try await captureManager.saveReplay(
+			let (folder, project) = try await captureManager.saveProject(
 				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
-				container: Defaults[.container],
 				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioGainRange),
 				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioGainRange)
 			)
-			let clipDuration = try await resolvedClipDuration(for: url)
-			let clip = try await clipLibrary.addClip(url: url, duration: clipDuration)
+			let clip = try await clipLibrary.addClip(
+				url: folder, duration: project.duration, kind: .project)
 			lastClip = clip
 			playFeedback(.saved)
 			refreshStorageWarning()
@@ -469,6 +468,14 @@ final class AppState: ObservableObject {
 			AppLog.error(.app, "Save replay failed:", error)
 			playFeedback(.error)
 		}
+	}
+
+	func fileURL(for clip: Clip) async throws -> URL {
+		let converted = try await clipLibrary.exportProject(clip, container: Defaults[.container])
+		if lastClip?.id == clip.id {
+			lastClip = converted
+		}
+		return converted.url
 	}
 
 	private func updateDiscordActivity(_ state: DiscordActivityState) {
@@ -547,21 +554,6 @@ final class AppState: ObservableObject {
 			sound: Defaults[cue.soundKey],
 			defaultSoundName: cue.defaultSoundName
 		)
-	}
-
-	private func resolvedClipDuration(for url: URL) async throws -> TimeInterval {
-		let asset = AVURLAsset(url: url)
-		do {
-			let duration = try await asset.load(.duration)
-			let seconds = CMTimeGetSeconds(duration)
-			if seconds.isFinite, seconds > 0 {
-				return seconds
-			}
-		} catch {
-			AppLog.info(.app, "Couldnt read export clip duration", error)
-			throw error
-		}
-		throw CaptureError.invalidDuration
 	}
 
 	private func refreshPermissionsAsync() async {
