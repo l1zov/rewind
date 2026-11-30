@@ -1,8 +1,7 @@
 @preconcurrency import AVFoundation
 import Foundation
 
-/// Stitches buffered replay segments into a single composition and exports the
-/// requested trailing `seconds` as a passthrough clip in the chosen container.
+/// Stitches buffered replay segments and exports the selected time range.
 struct ReplayExporter {
     func export(
         segments: [ReplaySegment],
@@ -33,7 +32,8 @@ struct ReplayExporter {
         timeRange: CMTimeRange,
         container: CaptureContainer,
         audioMix: ExportAudioMix = .unity,
-        outputURL exportURL: URL
+        outputURL exportURL: URL,
+        encoding: DraftExportEncoding = .init()
     ) async throws -> URL {
         try FileManager.default.createDirectory(
             at: exportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -48,13 +48,14 @@ struct ReplayExporter {
                     .capture,
                     "Audio roles (\(audioMix.roles.count)) don't match recorded tracks (\(replay.audioTrackCount)); using unity gain")
             }
-            if reconciledMix.needsMixdown(trackCount: replay.audioTrackCount) {
-                return try await exportWithMixdown(
+            if encoding.reencodesVideo || reconciledMix.needsMixdown(trackCount: replay.audioTrackCount) {
+                return try await exportWithWriter(
                     asset: replay.composition,
                     timeRange: timeRange,
                     outputURL: exportURL,
                     container: container,
-                    audioMix: reconciledMix
+                    audioMix: reconciledMix,
+                    encoding: encoding
                 )
             }
             return try await exportWithPassthrough(
@@ -94,19 +95,23 @@ struct ReplayExporter {
         exportSession.shouldOptimizeForNetworkUse = true
 
         let session = UncheckedSendable(exportSession)
-        return try await withCheckedThrowingContinuation { continuation in
-            session.value.exportAsynchronously {
-                switch session.value.status {
-                case .completed:
-                    continuation.resume(returning: outputURL)
-                case .failed, .cancelled:
-                    try? FileManager.default.removeItem(at: outputURL)
-                    continuation.resume(throwing: session.value.error ?? CaptureError.exportFailed)
-                default:
-                    try? FileManager.default.removeItem(at: outputURL)
-                    continuation.resume(throwing: CaptureError.exportFailed)
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                session.value.exportAsynchronously {
+                    switch session.value.status {
+                    case .completed:
+                        continuation.resume(returning: outputURL)
+                    case .cancelled:
+                        continuation.resume(throwing: CancellationError())
+                    default:
+                        continuation.resume(throwing: session.value.error ?? CaptureError.exportFailed)
+                    }
                 }
+                if Task.isCancelled { session.value.cancelExport() }
             }
+        } onCancel: {
+            session.value.cancelExport()
         }
     }
 
@@ -126,61 +131,74 @@ struct ReplayExporter {
         AVFormatIDKey: kAudioFormatMPEG4AAC,
         AVSampleRateKey: 48_000,
         AVNumberOfChannelsKey: 2,
-        AVEncoderBitRateKey: 192_000,
+        AVEncoderBitRateKey: ExportAudioMix.aacBitrate,
     ] }
 
-    /// Copies the video untouched (no re-encode) and folds every audio track into a
-    /// single AAC track, applying the per-source volume.
-    private func exportWithMixdown(
+    private func exportWithWriter(
         asset: AVAsset,
         timeRange: CMTimeRange,
         outputURL: URL,
         container: CaptureContainer,
-        audioMix: ExportAudioMix
+        audioMix: ExportAudioMix,
+        encoding: DraftExportEncoding
     ) async throws -> URL {
         let videoTracks = try await asset.loadTracks(withMediaType: .video)
         let audioTracks = try await asset.loadTracks(withMediaType: .audio)
-        guard let videoTrack = videoTracks.first, !audioTracks.isEmpty else {
+        guard let videoTrack = videoTracks.first else {
             throw CaptureError.exportFailed
         }
 
         let reader = try AVAssetReader(asset: asset)
         reader.timeRange = timeRange
 
-        let videoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: nil)
+        let videoSettings = try await encoding.videoSettings(for: videoTrack)
+        let decodeSettings: [String: Any]? = videoSettings.map { _ in
+            [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+        }
+        let videoOutput = AVAssetReaderTrackOutput(track: videoTrack, outputSettings: decodeSettings)
         videoOutput.alwaysCopiesSampleData = false
         guard reader.canAdd(videoOutput) else { throw CaptureError.exportFailed }
         reader.add(videoOutput)
 
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = audioTracks.enumerated().map { index, track in
-            let parameters = AVMutableAudioMixInputParameters(track: track)
-            parameters.setVolume(audioMix.volume(forTrack: index), at: .zero)
-            return parameters
-        }
-        let audioOutput = AVAssetReaderAudioMixOutput(
-            audioTracks: audioTracks, audioSettings: Self.mixdownPCMSettings)
-        audioOutput.audioMix = mix
-        guard reader.canAdd(audioOutput) else { throw CaptureError.exportFailed }
-        reader.add(audioOutput)
-
         let writer = try AVAssetWriter(outputURL: outputURL, fileType: container.avFileType)
         writer.shouldOptimizeForNetworkUse = true
 
-        let formatHint = try await videoTrack.load(.formatDescriptions).first
+        let formatHint = videoSettings == nil ? try await videoTrack.load(.formatDescriptions).first : nil
         let videoInput = AVAssetWriterInput(
-            mediaType: .video, outputSettings: nil, sourceFormatHint: formatHint)
-        videoInput.transform = try await videoTrack.load(.preferredTransform)
-        videoInput.expectsMediaDataInRealTime = false
-        let audioInput = AVAssetWriterInput(
-            mediaType: .audio, outputSettings: Self.mixdownAACSettings)
-        audioInput.expectsMediaDataInRealTime = false
-        guard writer.canAdd(videoInput), writer.canAdd(audioInput) else {
-            throw CaptureError.exportFailed
+            mediaType: .video, outputSettings: videoSettings, sourceFormatHint: formatHint)
+        var transform = try await videoTrack.load(.preferredTransform)
+        if let size = encoding.resolution {
+            let source = try await videoTrack.load(.naturalSize)
+            transform.tx *= size.width / source.width
+            transform.ty *= size.height / source.height
         }
+        videoInput.transform = transform
+        videoInput.expectsMediaDataInRealTime = false
+        guard writer.canAdd(videoInput) else { throw CaptureError.exportFailed }
         writer.add(videoInput)
-        writer.add(audioInput)
 
+        let audio: (output: AVAssetReaderAudioMixOutput, input: AVAssetWriterInput)?
+        if audioTracks.isEmpty {
+            audio = nil
+        } else {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = audioTracks.enumerated().map { index, track in
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                parameters.setVolume(audioMix.volume(forTrack: index), at: .zero)
+                return parameters
+            }
+            let output = AVAssetReaderAudioMixOutput(
+                audioTracks: audioTracks, audioSettings: Self.mixdownPCMSettings)
+            output.audioMix = mix
+            let input = AVAssetWriterInput(mediaType: .audio, outputSettings: Self.mixdownAACSettings)
+            input.expectsMediaDataInRealTime = false
+            guard reader.canAdd(output), writer.canAdd(input) else { throw CaptureError.exportFailed }
+            reader.add(output)
+            writer.add(input)
+            audio = (output, input)
+        }
+
+        try Task.checkCancellation()
         guard reader.startReading() else { throw reader.error ?? CaptureError.exportFailed }
         guard writer.startWriting() else {
             reader.cancelReading()
@@ -188,13 +206,27 @@ struct ReplayExporter {
         }
         writer.startSession(atSourceTime: timeRange.start)
 
-        async let videoDone: Void = Self.pump(
-            output: videoOutput, into: videoInput, writer: writer, label: "rewind.export.video")
-        async let audioDone: Void = Self.pump(
-            output: audioOutput, into: audioInput, writer: writer, label: "rewind.export.audio",
-            gain: audioMix.outputGain)
-        _ = await (videoDone, audioDone)
+        let cancelled = Locked(false)
+        await withTaskCancellationHandler {
+            let video = UncheckedSendable((videoOutput, videoInput, writer))
+            async let videoDone: Void = Self.pump(
+                output: video.value.0, into: video.value.1, writer: video.value.2,
+                label: "rewind.export.video", cancelled: cancelled)
+            if let audio {
+                await Self.pump(
+                    output: audio.output, into: audio.input, writer: writer, label: "rewind.export.audio",
+                    cancelled: cancelled, gain: audioMix.outputGain)
+            }
+            await videoDone
+        } onCancel: {
+            _ = cancelled.exchange(true)
+        }
 
+        if Task.isCancelled {
+            reader.cancelReading()
+            writer.cancelWriting()
+            throw CancellationError()
+        }
         if reader.status == .failed {
             writer.cancelWriting()
             throw reader.error ?? CaptureError.exportFailed
@@ -221,7 +253,7 @@ struct ReplayExporter {
     /// Feeds every sample from `output` into `input`, then marks the input finished.
     private static func pump(
         output: AVAssetReaderOutput, into input: AVAssetWriterInput, writer: AVAssetWriter,
-        label: String,
+        label: String, cancelled: Locked<Bool>,
         gain: Float = 1
     ) async {
         let queue = DispatchQueue(label: label)
@@ -233,7 +265,7 @@ struct ReplayExporter {
                 while input.isReadyForMoreMediaData {
                     // Stop as soon as the writer has failed or been cancelled (by the other
                     // input's pump, say) so neither loop waits on a dead writer.
-                    guard writer.status == .writing,
+                    guard !cancelled.read(), writer.status == .writing,
                           let sample = output.copyNextSampleBuffer(),
                           gain == 1 || applyGain(gain, to: sample),
                           input.append(sample)
@@ -277,6 +309,12 @@ private final class Locked<Value>: @unchecked Sendable {
     private var value: Value
 
     init(_ value: Value) { self.value = value }
+
+    func read() -> Value {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
 
     func exchange(_ newValue: Value) -> Value {
         lock.lock()

@@ -13,7 +13,7 @@ extension XCTestCase {
 			captureManager: CaptureManager(liveSegmentsFolder: scratch.appendingPathComponent("Live", isDirectory: true)),
 			clipLibrary: ClipLibrary(
 				store: SQLiteClipStore(databaseURL: scratch.appendingPathComponent("clips.sqlite")),
-				projectsFolder: scratch.appendingPathComponent("Projects", isDirectory: true),
+				draftsFolder: scratch.appendingPathComponent("Drafts", isDirectory: true),
 				outputFolder: { scratch.appendingPathComponent("Exports", isDirectory: true) }))
 	}
 }

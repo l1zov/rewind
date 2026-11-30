@@ -19,6 +19,7 @@ final class AppState: ObservableObject {
 	@Published private(set) var lastClip: Clip?
 
 	@Published var clipToOpen: Clip?
+	@Published var draftToRevealInFinder: Clip.ID?
 
 	/// Login-item state lives in the system (via `SMAppService`), not in app
 	/// settings, so this is initialized from and written straight to that store.
@@ -456,14 +457,14 @@ final class AppState: ObservableObject {
 
 	private func saveReplayAsync() async {
 		do {
-			let (folder, project) = try await captureManager.saveProject(
+			let (folder, draft) = try await captureManager.saveDraft(
 				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
 				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioGainRange),
 				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioGainRange),
-				projectsFolder: clipLibrary.projectsFolder
+				draftsFolder: clipLibrary.draftsFolder
 			)
 			let clip = try await clipLibrary.addClip(
-				url: folder, duration: project.duration, kind: .project)
+				url: folder, duration: draft.duration, kind: .draft)
 			lastClip = clip
 			playFeedback(.saved)
 			refreshStorageWarning()
@@ -473,12 +474,15 @@ final class AppState: ObservableObject {
 		}
 	}
 
-	func fileURL(for clip: Clip) async throws -> URL {
-		let converted = try await clipLibrary.exportProject(clip, container: Defaults[.container])
+	func exportDraft(
+		_ clip: Clip, container: CaptureContainer, name: String, encoding: DraftExportEncoding
+	) async throws -> Clip {
+		let converted = try await clipLibrary.exportDraft(
+			clip, container: container, name: name, encoding: encoding)
 		if lastClip?.id == clip.id {
 			lastClip = converted
 		}
-		return converted.url
+		return converted
 	}
 
 	private func updateDiscordActivity(_ state: DiscordActivityState) {

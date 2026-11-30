@@ -1,7 +1,7 @@
 import AVFoundation
 import Foundation
 
-extension ClipProject {
+extension ClipDraft {
 	mutating func applyTrim(start: CMTime, end: CMTime, compositionDuration: CMTime) -> Bool {
 		let durationSeconds = compositionDuration.isNumeric ? compositionDuration.seconds : 0
 		let startSeconds = start.isNumeric && start.seconds.isFinite ? start.seconds : 0
@@ -16,9 +16,9 @@ extension ClipProject {
 }
 
 @MainActor
-enum ProjectPlayback {
-	static func audioMix(for project: ClipProject, tracks: [AVAssetTrack]) -> AVAudioMix {
-		let mix = project.audioMix.reconciled(trackCount: tracks.count)
+enum DraftPlayback {
+	static func audioMix(for draft: ClipDraft, tracks: [AVAssetTrack]) -> AVAudioMix {
+		let mix = draft.audioMix.reconciled(trackCount: tracks.count)
 		let audioMix = AVMutableAudioMix()
 		audioMix.inputParameters = tracks.enumerated().map { index, track in
 			let parameters = AVMutableAudioMixInputParameters(track: track)
@@ -29,20 +29,20 @@ enum ProjectPlayback {
 	}
 
 	static func makePlayerItem(
-		project: ClipProject, folder: URL
+		draft: ClipDraft, folder: URL
 	) async throws -> (item: AVPlayerItem, compositionDuration: CMTime) {
 		let replay = try await ReplayComposition.build(
-			segmentURLs: project.segmentURLs(in: folder))
+			segmentURLs: draft.segmentURLs(in: folder))
 		guard let composition = replay.composition.copy() as? AVComposition else {
 			throw CaptureError.exportFailed
 		}
 		let item = AVPlayerItem(asset: composition)
-		item.reversePlaybackEndTime = CMTime(seconds: project.inPoint, preferredTimescale: 600)
-		item.forwardPlaybackEndTime = CMTime(seconds: project.outPoint, preferredTimescale: 600)
+		item.reversePlaybackEndTime = CMTime(seconds: draft.inPoint, preferredTimescale: 600)
+		item.forwardPlaybackEndTime = CMTime(seconds: draft.outPoint, preferredTimescale: 600)
 		let tracks = composition.tracks(withMediaType: .audio)
-		item.audioMix = audioMix(for: project, tracks: tracks)
+		item.audioMix = audioMix(for: draft, tracks: tracks)
 		item.seek(
-			to: CMTime(seconds: project.inPoint, preferredTimescale: 600),
+			to: CMTime(seconds: draft.inPoint, preferredTimescale: 600),
 			toleranceBefore: .zero, toleranceAfter: .zero, completionHandler: nil)
 		return (item, replay.duration)
 	}

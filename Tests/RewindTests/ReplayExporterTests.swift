@@ -5,6 +5,39 @@ import CoreVideo
 import XCTest
 
 final class ReplayExporterTests: XCTestCase {
+	func testDraftSizeEstimateUsesResolutionCompressionAndTrimDuration() {
+		let source = DraftExportEncoding.SourceVideo(size: CGSize(width: 1920, height: 1080), bitrate: 8_000_000)
+		let original = DraftExportEncoding()
+		let resized = DraftExportEncoding(resolution: CGSize(width: 960, height: 540))
+		let smaller = DraftExportEncoding(compression: .smallerFile)
+		let smallest = DraftExportEncoding(resolution: resized.resolution, compression: .smallestFile)
+
+		XCTAssertEqual(original.estimatedByteCount(for: source, duration: 10, includesAudio: false), 10_000_000)
+		XCTAssertEqual(resized.estimatedByteCount(for: source, duration: 10, includesAudio: false), 2_500_000)
+		XCTAssertEqual(smaller.estimatedByteCount(for: source, duration: 10, includesAudio: false), 6_500_000)
+		XCTAssertEqual(smallest.estimatedByteCount(for: source, duration: 5, includesAudio: false), 500_000)
+		XCTAssertEqual(smallest.estimatedByteCount(for: source, duration: 5, includesAudio: true), 620_000)
+	}
+
+	func testCompressionKeepsTheResolutionOfAVideoWithoutAudio() async throws {
+		let directory = try makeTempDirectory()
+		defer { try? FileManager.default.removeItem(at: directory) }
+		let segment = try await TestMedia.writeSegment(
+			to: directory.appendingPathComponent("source.mov"), includeAudio: false)
+		let replay = try await ReplayComposition.build(segmentURLs: [segment])
+		let url = try await ReplayExporter().export(
+			replay, timeRange: CMTimeRange(start: .zero, duration: replay.duration), container: .mov,
+			outputURL: directory.appendingPathComponent("compressed.mov"),
+			encoding: DraftExportEncoding(compression: .smallerFile))
+
+		let asset = AVURLAsset(url: url)
+		let videoTracks = try await asset.loadTracks(withMediaType: .video)
+		let audioTracks = try await asset.loadTracks(withMediaType: .audio)
+		let size = try await XCTUnwrap(videoTracks.first).load(.naturalSize)
+		XCTAssertEqual(size, CGSize(width: 320, height: 240))
+		XCTAssertTrue(audioTracks.isEmpty)
+	}
+
 	private func makeTempDirectory() throws -> URL {
 		let base = FileManager.default.temporaryDirectory
 		let dir = base.appendingPathComponent("ReplayExporterTests-\(UUID().uuidString)", isDirectory: true)

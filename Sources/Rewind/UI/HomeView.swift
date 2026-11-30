@@ -3,29 +3,60 @@ import Defaults
 import SwiftUI
 
 struct HomeView: View {
-	@ObservedObject var appState: AppState
-	@State private var selectedClip: Clip?
-	@State private var selectedCategory: String? = "all"
+	private enum Category: String, CaseIterable {
+		case clips = "Clips"
+		case drafts = "Drafts"
+		case favorites = "Favorites"
 
-	let columns = [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16)]
+		var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
 
-	var filteredClips: [Clip] {
-		switch selectedCategory {
-		case "favorites":
-			return appState.clipLibrary.clips.filter { $0.isFavorite }
-		default:
-			return appState.clipLibrary.clips
+		var icon: String {
+			switch self {
+			case .clips: "square.grid.2x2"
+			case .drafts: "doc"
+			case .favorites: "heart"
+			}
+		}
+
+		var emptyMessage: LocalizedStringKey {
+			switch self {
+			case .clips: "No clips yet."
+			case .drafts: "No drafts yet."
+			case .favorites: "No favorites yet."
+			}
+		}
+
+		func includes(_ clip: Clip) -> Bool {
+			switch self {
+			case .clips: clip.kind == .file
+			case .drafts: clip.kind == .draft
+			case .favorites: clip.isFavorite
+			}
 		}
 	}
 
+	@ObservedObject var appState: AppState
+	@State private var selectedClipID: Clip.ID?
+	@State private var selectedCategory: Category? = .clips
+
+	private let columns = [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16)]
+
+	private var category: Category { selectedCategory ?? .clips }
+
+	private var selectedClip: Clip? {
+		guard let selectedClipID else { return nil }
+		return appState.clipLibrary.clips.first { $0.id == selectedClipID }
+	}
+
 	var body: some View {
+		let filteredClips = appState.clipLibrary.clips.filter(category.includes)
+
 		NavigationSplitView {
 			List(selection: $selectedCategory) {
-				NavigationLink(value: "all") {
-					Label("All Clips", systemImage: "square.grid.2x2")
-				}
-				NavigationLink(value: "favorites") {
-					Label("Favorites", systemImage: "heart")
+				ForEach(Category.allCases, id: \.self) { category in
+					NavigationLink(value: category) {
+						Label(category.title, systemImage: category.icon)
+					}
 				}
 			}
 			.navigationTitle("Library")
@@ -33,27 +64,27 @@ struct HomeView: View {
 		} content: {
 			ScrollView {
 				if filteredClips.isEmpty {
-					Text(selectedCategory == "favorites" ? "No favorites yet." : "No clips yet.")
+					Text(category.emptyMessage)
 						.foregroundStyle(.secondary)
 						.padding()
 				} else {
 					LazyVGrid(columns: columns, spacing: 16) {
 						ForEach(filteredClips) { clip in
 							Button {
-								selectedClip = clip
+								selectedClipID = clip.id
 							} label: {
 								ClipCard(clip: clip, onFavorite: {
 									appState.clipLibrary.toggleFavorite(clip: clip)
 								}, onDelete: {
-									if selectedClip?.id == clip.id {
-										selectedClip = nil
+									if selectedClipID == clip.id {
+										selectedClipID = nil
 									}
 									Task { await appState.clipLibrary.deleteClip(clip) }
 									appState.clipWasDeleted(clip)
 								})
 								.overlay(
 									RoundedRectangle(cornerRadius: 8)
-										.stroke(selectedClip?.id == clip.id ? Color.accentColor : Color.clear, lineWidth: 3)
+										.stroke(selectedClipID == clip.id ? Color.accentColor : Color.clear, lineWidth: 3)
 								)
 							}
 							.buttonStyle(.plain)
@@ -62,15 +93,25 @@ struct HomeView: View {
 					.padding()
 				}
 			}
-			.navigationTitle(selectedCategory == "favorites" ? "Favorites" : "All Clips")
+			.navigationTitle(category.title)
 			.frame(minWidth: 300)
 		} detail: {
 			if let clip = selectedClip {
 				TrimEditorView(clip: clip, appState: appState)
 					.id(clip.id)
 			} else {
-				Text("Select a clip to view and edit.")
+				Text(category == .drafts ? "Select a draft to view and edit." : "Select a clip to view and edit.")
 					.foregroundStyle(.secondary)
+			}
+		}
+		.onChange(of: category) {
+			if let selectedClip, !category.includes(selectedClip) {
+				selectedClipID = nil
+			}
+		}
+		.onChange(of: selectedClip?.kind) { previousKind, kind in
+			if category == .drafts, previousKind == .draft, kind == .file {
+				selectedCategory = .clips
 			}
 		}
 		.onChange(of: appState.clipToOpen?.id) {
@@ -83,8 +124,9 @@ struct HomeView: View {
 
 	private func openRequestedClip() {
 		guard let clip = appState.clipToOpen else { return }
-		selectedCategory = "all"
-		selectedClip = clip
+		let currentClip = appState.clipLibrary.clips.first { $0.id == clip.id } ?? clip
+		selectedCategory = currentClip.kind == .draft ? .drafts : .clips
+		selectedClipID = clip.id
 		appState.clipToOpen = nil
 	}
 }
@@ -141,37 +183,42 @@ struct ClipCard: View {
 			Text(clip.createdAt, style: .date)
 				.font(.caption)
 		}
-		.confirmationDialog("Delete this clip?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
+		.confirmationDialog(
+			clip.kind == .draft ? "Delete this draft?" : "Delete this clip?",
+			isPresented: $showDeleteConfirmation,
+			titleVisibility: .visible
+		) {
 			Button("Delete", role: .destructive, action: onDelete)
 			Button("Cancel", role: .cancel) {}
 		} message: {
-			Text("This permanently deletes the clip file from disk.")
+			Text(clip.kind == .draft
+				? "This permanently deletes the draft from disk."
+				: "This permanently deletes the clip file from disk.")
 		}
-		.task(id: clip.id) {
-			if thumbnail == nil {
-				thumbnail = await ClipThumbnailCache.shared.thumbnail(for: clip)
+		.task(id: clip.url) {
+			let image = await ClipThumbnailCache.shared.thumbnail(for: clip)
+			if !Task.isCancelled {
+				thumbnail = image
 			}
 		}
 	}
 }
 
 struct TrimEditorView: View {
-	@State private var clip: Clip
+	let clip: Clip
 	@ObservedObject var appState: AppState
-	@State private var project: ClipProject?
+	@State private var draft: ClipDraft?
 	@State private var compositionDuration = CMTime.zero
 
-	init(clip: Clip, appState: AppState) {
-		_clip = State(initialValue: clip)
-		_appState = ObservedObject(wrappedValue: appState)
-	}
 	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
+	@Default(.container) private var exportContainer
 	@State private var playerView = AVPlayerView()
 	@State private var isUploading = false
 	@State private var uploadSuccess = false
 	@State private var uploadFailed = false
 	@State private var isTrimming = false
-	@State private var isExporting = false
+	@State private var showExportSheet = false
+	@State private var revealAfterExport = false
 	/// Key kept from when Litterbox was the only host with an expiry choice.
 	@AppStorage("litterboxExpiration") private var uploadExpiration = "72h"
 	@State private var uploadTask: Task<Void, Never>?
@@ -196,52 +243,41 @@ struct TrimEditorView: View {
 						}
 					}
 				}
-				.disabled(isTrimming || isExporting)
+				.disabled(isTrimming)
 			}
-			if let project, project.audioRoles.contains(.desktop) {
+			if let draft, draft.audioRoles.contains(.desktop) {
 				ToolbarItem {
 					Button {
 						toggleMute(.desktop)
 					} label: {
-						Image(systemName: project.desktopMuted ? "speaker.slash" : "speaker.wave.2")
+						Image(systemName: draft.desktopMuted ? "speaker.slash" : "speaker.wave.2")
 					}
 					.help("Desktop Audio")
-					.disabled(isExporting)
 				}
 			}
-			if let project, project.audioRoles.contains(.microphone) {
+			if let draft, draft.audioRoles.contains(.microphone) {
 				ToolbarItem {
 					Button {
 						toggleMute(.microphone)
 					} label: {
-						Image(systemName: project.microphoneMuted ? "mic.slash" : "mic")
+						Image(systemName: draft.microphoneMuted ? "mic.slash" : "mic")
 					}
 					.help("Microphone")
-					.disabled(isExporting)
-				}
-			}
-			if project != nil {
-				ToolbarItem {
-					Button {
-						Task { @MainActor in
-							_ = await materializedURL()
-						}
-					} label: {
-						Image(systemName: "square.and.arrow.down")
-					}
-					.help("Export")
-					.disabled(isExporting)
 				}
 			}
 			ToolbarItem {
-				HStack {
+				if clip.kind == .draft {
+					Button("Export Draft", systemImage: "tray.and.arrow.up") {
+						revealAfterExport = false
+						showExportSheet = true
+					}
+					.labelStyle(.iconOnly)
+					.help("Export Draft")
+					.disabled(draft == nil || isTrimming)
+				} else {
 					Menu {
 						Button("Copy to clipboard") {
-							Task { @MainActor in
-								if let url = await materializedURL() {
-									copyClipToPasteboard(url)
-								}
-							}
+							copyClipToPasteboard(clip.url)
 						}
 
 						ForEach(ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)) { provider in
@@ -253,27 +289,19 @@ struct TrimEditorView: View {
 										}
 									}
 									Button("Upload") {
-										Task { @MainActor in
-											if let url = await materializedURL() {
-												uploadClip(url, provider: provider)
-											}
-										}
+										uploadClip(clip.url, provider: provider)
 									}
 								}
 							} else {
 								Button("Upload to \(provider.displayName)") {
-									Task { @MainActor in
-										if let url = await materializedURL() {
-											uploadClip(url, provider: provider)
-										}
-									}
+									uploadClip(clip.url, provider: provider)
 								}
 							}
 						}
 					} label: {
 						Label("Share", systemImage: "square.and.arrow.up")
 					}
-					.disabled(isUploading || isExporting)
+					.disabled(isUploading)
 					.popover(isPresented: $showProgressPopover, arrowEdge: .bottom) {
 						VStack(spacing: 16) {
 							if uploadSuccess {
@@ -319,25 +347,37 @@ struct TrimEditorView: View {
 				}
 			}
 		}
-		.onAppear {
+		.sheet(isPresented: $showExportSheet) {
+			DraftExportSheet(
+				clip: clip, container: exportContainer, appState: appState, revealInFinder: revealAfterExport,
+				playbackAsset: playerView.player?.currentItem?.asset)
+		}
+		.onChange(of: appState.draftToRevealInFinder, initial: true) {
+			guard appState.draftToRevealInFinder == clip.id, clip.kind == .draft else { return }
+			revealAfterExport = true
+			showExportSheet = true
+			appState.draftToRevealInFinder = nil
+		}
+		.task(id: clip.kind) {
 			playerView.showsSharingServiceButton = clip.kind == .file
 			playerView.showsFullScreenToggleButton = true
-			if clip.kind == .project {
-				Task { @MainActor in
-					do {
-						let loaded = try ClipProject.load(from: clip.url)
-						let (item, duration) = try await ProjectPlayback.makePlayerItem(
-							project: loaded, folder: clip.url)
-						project = loaded
-						compositionDuration = duration
-						playerView.player = AVPlayer(playerItem: item)
-					} catch {
-						AppLog.error(.library, "Failed to load project:", error)
-						playerView.player = AVPlayer()
-					}
-				}
-			} else {
+			guard clip.kind == .draft else {
+				draft = nil
 				playerView.player = AVPlayer(url: clip.url)
+				return
+			}
+			do {
+				let loaded = try ClipDraft.load(from: clip.url)
+				let (item, duration) = try await DraftPlayback.makePlayerItem(
+					draft: loaded, folder: clip.url)
+				guard !Task.isCancelled else { return }
+				draft = loaded
+				compositionDuration = duration
+				playerView.player = AVPlayer(playerItem: item)
+			} catch {
+				guard !Task.isCancelled else { return }
+				AppLog.error(.library, "Failed to load draft:", error)
+				playerView.player = AVPlayer()
 			}
 		}
 	}
@@ -345,20 +385,20 @@ struct TrimEditorView: View {
 	private func saveTrimmedClip() {
 		guard let currentItem = playerView.player?.currentItem else { return }
 
-		if clip.kind == .project {
-			guard var updated = project else { return }
+		if clip.kind == .draft {
+			guard var updated = draft else { return }
 			guard updated.applyTrim(
 				start: currentItem.reversePlaybackEndTime,
 				end: currentItem.forwardPlaybackEndTime,
 				compositionDuration: compositionDuration)
 			else { return }
 			isTrimming = true
-			project = updated
+			draft = updated
 			Task { @MainActor in
 				do {
-					clip = try await appState.clipLibrary.updateProject(clip, project: updated)
+					_ = try await appState.clipLibrary.updateDraft(clip, draft: updated)
 				} catch {
-					AppLog.error(.library, "Failed to save project trim:", error)
+					AppLog.error(.library, "Failed to save draft trim:", error)
 				}
 				isTrimming = false
 			}
@@ -406,43 +446,22 @@ struct TrimEditorView: View {
 		}
 	}
 
-	private func materializedURL() async -> URL? {
-		guard clip.kind == .project else { return clip.url }
-		guard !isExporting else { return nil }
-		isExporting = true
-		defer { isExporting = false }
-		do {
-			let url = try await appState.fileURL(for: clip)
-			if let converted = appState.clipLibrary.clips.first(where: { $0.id == clip.id }) {
-				clip = converted
-			}
-			// the folder the composition read from is gone now
-			project = nil
-			playerView.player = AVPlayer(url: url)
-			playerView.showsSharingServiceButton = true
-			return url
-		} catch {
-			AppLog.error(.library, "Failed to render project:", error)
-			return nil
-		}
-	}
-
 	private func toggleMute(_ role: ExportAudioMix.Role) {
-		guard var updated = project else { return }
+		guard var updated = draft else { return }
 		switch role {
 		case .desktop: updated.desktopMuted.toggle()
 		case .microphone: updated.microphoneMuted.toggle()
 		}
-		project = updated
+		draft = updated
 		if let item = playerView.player?.currentItem {
 			let tracks = (item.asset as? AVComposition)?.tracks(withMediaType: .audio) ?? []
-			item.audioMix = ProjectPlayback.audioMix(for: updated, tracks: tracks)
+			item.audioMix = DraftPlayback.audioMix(for: updated, tracks: tracks)
 		}
 		Task { @MainActor in
 			do {
-				_ = try await appState.clipLibrary.updateProject(clip, project: updated)
+				_ = try await appState.clipLibrary.updateDraft(clip, draft: updated)
 			} catch {
-				AppLog.error(.library, "Failed to save project mute:", error)
+				AppLog.error(.library, "Failed to save draft mute:", error)
 			}
 		}
 	}

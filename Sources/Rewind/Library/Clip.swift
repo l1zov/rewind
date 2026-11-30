@@ -3,11 +3,11 @@ import Foundation
 struct Clip: Identifiable, Codable {
 	enum Kind: String, Codable {
 		case file
-		case project
+		case draft = "project"
 	}
 
 	let id: UUID
-	// a .project's url is its folder
+	// a .draft's url is its folder
 	var url: URL
 	let createdAt: Date
 	var duration: TimeInterval

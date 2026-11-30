@@ -7,6 +7,8 @@ import Foundation
 /// first audio track, so a saved clip folds all tracks into one and applies the
 /// user's per-source volume.
 struct ExportAudioMix: Equatable {
+	static let aacBitrate = 192_000
+
 	enum Role: String, Codable {
 		case desktop
 		case microphone

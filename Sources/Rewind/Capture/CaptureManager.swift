@@ -199,18 +199,18 @@ actor CaptureManager {
         await replayBuffer.segmentURLs()
     }
 
-    func saveProject(
+    func saveDraft(
         seconds: TimeInterval,
         desktopAudioVolume: Double = 1,
         microphoneVolume: Double = 1,
-        projectsFolder: URL
-    ) async throws -> (folder: URL, project: ClipProject) {
+        draftsFolder: URL
+    ) async throws -> (folder: URL, draft: ClipDraft) {
         guard isRunning else { throw CaptureError.noFramesCaptured }
         guard !isSaving else { throw CaptureError.saveInProgress }
         isSaving = true
         defer { isSaving = false }
 
-        AppLog.info(.capture, "Save project start. seconds:", seconds)
+        AppLog.info(.capture, "Save draft start. seconds:", seconds)
 
         do {
             try await rotateForSave()
@@ -225,16 +225,16 @@ actor CaptureManager {
             segmentsToUnlock = segments
             guard !segments.isEmpty else { throw CaptureError.noFramesCaptured }
 
-            let projectFolder = projectsFolder.appendingPathComponent(
+            let draftFolder = draftsFolder.appendingPathComponent(
                 UUID().uuidString, isDirectory: true)
             do {
                 let fm = FileManager.default
-                try fm.createDirectory(at: projectFolder, withIntermediateDirectories: true)
+                try fm.createDirectory(at: draftFolder, withIntermediateDirectories: true)
                 var clonedURLs: [URL] = []
                 for (index, segment) in segments.enumerated() {
                     let name = String(format: "segment-%03d.mov", index)
-                    let destination = projectFolder.appendingPathComponent(name)
-                    // copyItem clones on APFS, so the project survives the buffer pruning its originals
+                    let destination = draftFolder.appendingPathComponent(name)
+                    // copyItem clones on APFS, so the draft survives the buffer pruning its originals
                     try fm.copyItem(at: segment.url, to: destination)
                     clonedURLs.append(destination)
                 }
@@ -242,7 +242,7 @@ actor CaptureManager {
                 // from the composition, not segment durations: those include the audio tail past the last frame
                 let replay = try await ReplayComposition.build(segmentURLs: clonedURLs)
                 let outPoint = replay.duration.seconds
-                let project = ClipProject(
+                let draft = ClipDraft(
                     segmentFileNames: clonedURLs.map(\.lastPathComponent),
                     inPoint: max(0, outPoint - seconds),
                     outPoint: outPoint,
@@ -254,20 +254,20 @@ actor CaptureManager {
                     desktopMuted: false,
                     microphoneMuted: false)
                 // written last: removeIncomplete treats a folder without it as a crashed save
-                try project.write(to: projectFolder)
+                try draft.write(to: draftFolder)
 
                 await replayBuffer.unlockSegments(segmentsToUnlock)
-                AppLog.info(.capture, "Save project success:", projectFolder.lastPathComponent)
-                return (projectFolder, project)
+                AppLog.info(.capture, "Save draft success:", draftFolder.lastPathComponent)
+                return (draftFolder, draft)
             } catch {
-                try? FileManager.default.removeItem(at: projectFolder)
+                try? FileManager.default.removeItem(at: draftFolder)
                 throw error
             }
         } catch {
             if !segmentsToUnlock.isEmpty {
                 await replayBuffer.unlockSegments(segmentsToUnlock)
             }
-            Self.logError("Save project failed", error)
+            Self.logError("Save draft failed", error)
             throw error
         }
     }

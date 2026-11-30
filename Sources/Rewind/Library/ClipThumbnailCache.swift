@@ -159,12 +159,12 @@ final class ClipThumbnailCache {
 		var isDirectory: ObjCBool = false
 		if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
 			isDirectory.boolValue,
-			let project = try? ClipProject.load(from: url),
+			let draft = try? ClipDraft.load(from: url),
 			let replay = try? await ReplayComposition.build(
-				segmentURLs: project.segmentURLs(in: url))
+				segmentURLs: draft.segmentURLs(in: url))
 		{
 			asset = replay.composition
-			time = CMTime(seconds: project.inPoint, preferredTimescale: 600)
+			time = CMTime(seconds: draft.inPoint, preferredTimescale: 600)
 		}
 		let generator = AVAssetImageGenerator(asset: asset)
 		generator.appliesPreferredTrackTransform = true

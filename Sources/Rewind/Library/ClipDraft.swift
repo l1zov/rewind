@@ -1,6 +1,6 @@
 import Foundation
 
-struct ClipProject: Codable, Equatable {
+struct ClipDraft: Codable, Equatable {
 	var segmentFileNames: [String]
 	var inPoint: TimeInterval
 	var outPoint: TimeInterval
@@ -12,9 +12,9 @@ struct ClipProject: Codable, Equatable {
 
 	static let manifestFileName = "project.json"
 
-	static func load(from folder: URL) throws -> ClipProject {
+	static func load(from folder: URL) throws -> ClipDraft {
 		let data = try Data(contentsOf: folder.appendingPathComponent(manifestFileName))
-		return try JSONDecoder().decode(ClipProject.self, from: data)
+		return try JSONDecoder().decode(ClipDraft.self, from: data)
 	}
 
 	func write(to folder: URL) throws {
@@ -36,7 +36,7 @@ struct ClipProject: Codable, Equatable {
 	var duration: TimeInterval { outPoint - inPoint }
 }
 
-enum ProjectStorage {
+enum DraftStorage {
 	static var defaultFolder: URL {
 		let fileManager = FileManager.default
 		let base = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -75,7 +75,7 @@ enum ProjectStorage {
 			guard fileManager.fileExists(atPath: url.path, isDirectory: &isDirectory),
 				isDirectory.boolValue,
 				!fileManager.fileExists(
-					atPath: url.appendingPathComponent(ClipProject.manifestFileName).path)
+					atPath: url.appendingPathComponent(ClipDraft.manifestFileName).path)
 			else { continue }
 			if (try? fileManager.removeItem(at: url)) != nil { removed += 1 }
 		}

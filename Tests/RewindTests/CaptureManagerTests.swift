@@ -433,10 +433,10 @@ final class CaptureManagerTests: XCTestCase {
 		return folder
 	}
 
-	func testSaveProjectClonesSegmentsAndWritesManifest() async throws {
+	func testSaveDraftClonesSegmentsAndWritesManifest() async throws {
 		let scratch = try makeTempFolder()
 		defer { try? FileManager.default.removeItem(at: scratch) }
-		let projectsFolder = scratch.appendingPathComponent("Projects", isDirectory: true)
+		let draftsFolder = scratch.appendingPathComponent("Drafts", isDirectory: true)
 		let fixture = try await TestMedia.writeSegment(
 			to: scratch.appendingPathComponent("fixture.mov"), seconds: 0.5)
 
@@ -445,48 +445,48 @@ final class CaptureManagerTests: XCTestCase {
 		try await start(manager)
 		try XCTUnwrap(writers.writer(1)).fileToProduce = fixture
 
-		let (folder, project) = try await manager.saveProject(seconds: 0.5, projectsFolder: projectsFolder)
+		let (folder, draft) = try await manager.saveDraft(seconds: 0.5, draftsFolder: draftsFolder)
 
 		let contents = try FileManager.default.contentsOfDirectory(atPath: folder.path)
-		XCTAssertEqual(Set(contents), Set(["segment-000.mov", ClipProject.manifestFileName]))
-		XCTAssertEqual(project.segmentFileNames, ["segment-000.mov"])
-		XCTAssertEqual(project.audioRoles, [.desktop])
-		XCTAssertFalse(project.desktopMuted)
-		XCTAssertFalse(project.microphoneMuted)
+		XCTAssertEqual(Set(contents), Set(["segment-000.mov", ClipDraft.manifestFileName]))
+		XCTAssertEqual(draft.segmentFileNames, ["segment-000.mov"])
+		XCTAssertEqual(draft.audioRoles, [.desktop])
+		XCTAssertFalse(draft.desktopMuted)
+		XCTAssertFalse(draft.microphoneMuted)
 
-		let loaded = try ClipProject.load(from: folder)
-		XCTAssertEqual(loaded, project)
+		let loaded = try ClipDraft.load(from: folder)
+		XCTAssertEqual(loaded, draft)
 
-		let rebuilt = try await ReplayComposition.build(segmentURLs: project.segmentURLs(in: folder))
-		XCTAssertGreaterThan(project.outPoint, 0)
-		XCTAssertEqual(project.outPoint, rebuilt.duration.seconds, accuracy: 0.001)
-		XCTAssertEqual(project.inPoint, max(0, project.outPoint - 0.5), accuracy: 0.001)
+		let rebuilt = try await ReplayComposition.build(segmentURLs: draft.segmentURLs(in: folder))
+		XCTAssertGreaterThan(draft.outPoint, 0)
+		XCTAssertEqual(draft.outPoint, rebuilt.duration.seconds, accuracy: 0.001)
+		XCTAssertEqual(draft.inPoint, max(0, draft.outPoint - 0.5), accuracy: 0.001)
 
 		for url in await manager.bufferedSegmentURLs() {
 			try FileManager.default.removeItem(at: url)
 		}
 		let rebuiltAfterPrune = try await ReplayComposition.build(
-			segmentURLs: project.segmentURLs(in: folder))
-		XCTAssertEqual(rebuiltAfterPrune.duration.seconds, project.outPoint, accuracy: 0.001)
+			segmentURLs: draft.segmentURLs(in: folder))
+		XCTAssertEqual(rebuiltAfterPrune.duration.seconds, draft.outPoint, accuracy: 0.001)
 
 		await manager.stop()
 	}
 
-	func testSaveProjectFailsCleanlyWhenThereIsNothingToSave() async throws {
-		let projectsFolder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: projectsFolder) }
+	func testSaveDraftFailsCleanlyWhenThereIsNothingToSave() async throws {
+		let draftsFolder = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: draftsFolder) }
 		let manager = makeManager { _ in throw CaptureError.noFramesCaptured }
 		try await start(manager)
 
 		do {
-			_ = try await manager.saveProject(seconds: 10, projectsFolder: projectsFolder)
+			_ = try await manager.saveDraft(seconds: 10, draftsFolder: draftsFolder)
 			XCTFail("Expected noFramesCaptured with an empty buffer")
 		} catch {
 			XCTAssertEqual(error as? CaptureError, .noFramesCaptured)
 		}
 
-		let leftovers = try FileManager.default.contentsOfDirectory(atPath: projectsFolder.path)
-		XCTAssertTrue(leftovers.isEmpty, "A failed save must not leave a project folder behind")
+		let leftovers = try FileManager.default.contentsOfDirectory(atPath: draftsFolder.path)
+		XCTAssertTrue(leftovers.isEmpty, "A failed save must not leave a draft folder behind")
 		await manager.stop()
 	}
 }

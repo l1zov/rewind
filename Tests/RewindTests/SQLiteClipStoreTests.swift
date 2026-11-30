@@ -11,20 +11,21 @@ final class SQLiteClipStoreTests: XCTestCase {
 		return folder.appendingPathComponent("clips.sqlite")
 	}
 
-	func testKindRoundTripsForFilesAndProjects() async throws {
+	func testKindRoundTripsForFilesAndDrafts() async throws {
 		let url = try makeDatabaseURL()
 		defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
 		let store = SQLiteClipStore(databaseURL: url)
 
 		let file = Clip(url: URL(fileURLWithPath: "/tmp/a.mov"), duration: 10, kind: .file)
-		let project = Clip(url: URL(fileURLWithPath: "/tmp/b-project"), duration: 20, kind: .project)
+		let draft = Clip(url: URL(fileURLWithPath: "/tmp/b-draft"), duration: 20, kind: .draft)
+		XCTAssertEqual(draft.kind.rawValue, "project")
 		_ = try await store.save(clip: file)
-		_ = try await store.save(clip: project)
+		_ = try await store.save(clip: draft)
 
 		let clips = try await store.fetchAll()
-		XCTAssertEqual(Set(clips.map(\.id)), Set([file.id, project.id]))
+		XCTAssertEqual(Set(clips.map(\.id)), Set([file.id, draft.id]))
 		XCTAssertEqual(clips.first(where: { $0.id == file.id })?.kind, .file)
-		XCTAssertEqual(clips.first(where: { $0.id == project.id })?.kind, .project)
+		XCTAssertEqual(clips.first(where: { $0.id == draft.id })?.kind, .draft)
 	}
 
 	func testPreKindDatabaseMigratesAndKeepsItsRows() async throws {
@@ -52,7 +53,7 @@ final class SQLiteClipStoreTests: XCTestCase {
 		let store = SQLiteClipStore(databaseURL: url)
 		let clips = try await store.fetchAll()
 		XCTAssertEqual(clips.count, 1)
-		XCTAssertEqual(clips.first?.kind, .file, "Rows saved before projects existed are rendered files")
+		XCTAssertEqual(clips.first?.kind, .file, "Rows saved before drafts existed are rendered files")
 		XCTAssertEqual(clips.first?.duration, 7.5)
 
 		// Reopening the migrated database must not fail or alter the rows.

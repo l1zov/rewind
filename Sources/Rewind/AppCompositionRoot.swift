@@ -10,7 +10,7 @@ final class AppCompositionRoot {
 		LegacySettingsMigration.migrateIfNeeded()
 		let hotkeyManager = GlobalHotkeyManager.shared
 		let clipLibrary = ClipLibrary(
-			store: SQLiteClipStore(), projectsFolder: ProjectStorage.defaultFolder,
+			store: SQLiteClipStore(), draftsFolder: DraftStorage.defaultFolder,
 			outputFolder: ClipStorageLocation.current, thumbnailCache: .shared)
 		let appState = AppState(
 			captureManager: CaptureManager(liveSegmentsFolder: LiveSegmentCleanup.defaultFolder),

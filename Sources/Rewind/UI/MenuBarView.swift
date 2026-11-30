@@ -29,15 +29,11 @@ struct MenuBarView: View {
 
 		Button("Open Last Clip") {
 			appState.clipToOpen = appState.lastClip ?? appState.clipLibrary.clips.first
-			NSApp.activate(ignoringOtherApps: true)
-			openWindow(id: "home")
+			openHome()
 		}
 		.disabled(appState.lastClip == nil && appState.clipLibrary.clips.isEmpty)
 
-		Button("Open Home") {
-			NSApp.activate(ignoringOtherApps: true)
-			openWindow(id: "home")
-		}
+		Button("Open Home", action: openHome)
 
 		Divider()
 
@@ -214,40 +210,18 @@ struct MenuBarView: View {
 
 	private func showLastClipInFinder() {
 		guard let clip = appState.lastClip ?? appState.clipLibrary.clips.first else { return }
-		if clip.kind == .project {
-			Task { @MainActor in
-				do {
-					revealInFinder(try await appState.fileURL(for: clip))
-				} catch {
-					AppLog.error(.app, "Failed to render project for reveal:", error)
-				}
-			}
+		if clip.kind == .draft {
+			appState.draftToRevealInFinder = clip.id
+			appState.clipToOpen = clip
+			openHome()
 			return
 		}
-		revealInFinder(clip.url)
+		NSWorkspace.shared.activateFileViewerSelecting([clip.url])
 	}
 
-	private func revealInFinder(_ url: URL) {
-		let scriptSource = """
-		tell application "Finder"
-		    activate
-		    reveal POSIX file "\(url.path)"
-		end tell
-		"""
-
-		if let script = NSAppleScript(source: scriptSource) {
-			var error: NSDictionary?
-			script.executeAndReturnError(&error)
-			if error == nil {
-				return
-			}
-		}
-
-		// fallback
-		NSWorkspace.shared.activateFileViewerSelecting([url])
-		if let finder = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first {
-			finder.activate()
-		}
+	private func openHome() {
+		NSApp.activate(ignoringOtherApps: true)
+		openWindow(id: "home")
 	}
 
 	@Environment(\.openWindow) private var openWindow
