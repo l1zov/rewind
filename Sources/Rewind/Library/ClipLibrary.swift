@@ -9,14 +9,21 @@ final class ClipLibrary: ObservableObject {
 	@Published private(set) var loadError: Error?
 
 	private let store: ClipStore
-	private let projectsFolder: URL
+	let projectsFolder: URL
+	private let outputFolder: () -> URL
+	private let thumbnailCache: ClipThumbnailCache?
 	private let loadStartedAt = Date()
 	private var loadTask: Task<Void, Never>?
 	private var exportsInFlight: [UUID: Task<Clip, Error>] = [:]
 
-	init(store: ClipStore = SQLiteClipStore(), projectsFolder: URL = ProjectStorage.defaultFolder) {
+	init(
+		store: ClipStore, projectsFolder: URL, outputFolder: @escaping () -> URL,
+		thumbnailCache: ClipThumbnailCache? = nil
+	) {
 		self.store = store
 		self.projectsFolder = projectsFolder
+		self.outputFolder = outputFolder
+		self.thumbnailCache = thumbnailCache
 		loadTask = Task { [weak self] in
 			await self?.load()
 		}
@@ -56,7 +63,8 @@ final class ClipLibrary: ObservableObject {
 			replay,
 			timeRange: CMTimeRange(start: start, end: end),
 			container: container,
-			audioMix: project.audioMix)
+			audioMix: project.audioMix,
+			outputURL: outputFolder().appendingPathComponent("Rewind_\(UUID().uuidString).\(container.fileExtension)"))
 
 		var rendered = clip
 		rendered.kind = .file
@@ -77,7 +85,7 @@ final class ClipLibrary: ObservableObject {
 		if let idx = clips.firstIndex(where: { $0.id == rendered.id }) {
 			clips[idx] = rendered
 		}
-		ClipThumbnailCache.shared.invalidate(clipID: clip.id)
+		thumbnailCache?.invalidate(clipID: clip.id)
 		do {
 			try FileManager.default.removeItem(at: clip.url)
 		} catch {
@@ -95,7 +103,7 @@ final class ClipLibrary: ObservableObject {
 		if let idx = clips.firstIndex(where: { $0.id == updatedClip.id }) {
 			clips[idx] = updatedClip
 		}
-		ClipThumbnailCache.shared.invalidate(clipID: clip.id)
+		thumbnailCache?.invalidate(clipID: clip.id)
 		return updatedClip
 	}
 
@@ -142,7 +150,7 @@ final class ClipLibrary: ObservableObject {
 
 		clips.removeAll { $0.id == clip.id }
 		// Otherwise the thumbnails directory grows forever.
-		ClipThumbnailCache.shared.invalidate(clipID: clip.id)
+		thumbnailCache?.invalidate(clipID: clip.id)
 	}
 
 	private func load() async {

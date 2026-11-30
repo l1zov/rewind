@@ -48,15 +48,27 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertFalse(library.isLoading, "Expected initial clip load to complete")
 	}
 
-	private func makeClipFileInMovies() throws -> URL {
-		try makeClipFile(in: ClipStorageLocation.defaultFolder)
+	private func makeClipFile() throws -> URL {
+		try makeClipFile(in: makeTempFolder())
 	}
 
 	private func makeTempFolder() throws -> URL {
 		let folder = FileManager.default.temporaryDirectory
 			.appendingPathComponent("ClipLibraryTests-\(UUID().uuidString)", isDirectory: true)
 		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		addTeardownBlock { try FileManager.default.removeItem(at: folder) }
 		return folder
+	}
+
+	private func makeLibrary(store: TestClipStore, in root: URL? = nil, projectsFolder: URL? = nil) throws -> ClipLibrary {
+		let scratch = try (root ?? makeTempFolder())
+		return ClipLibrary(
+			store: store, projectsFolder: projectsFolder ?? scratch.appendingPathComponent("Projects", isDirectory: true),
+			outputFolder: { scratch.appendingPathComponent("Exports", isDirectory: true) })
+	}
+
+	private func exportsFolder(in root: URL) -> URL {
+		root.appendingPathComponent("Exports", isDirectory: true)
 	}
 
 	private func makeClipFile(in folder: URL) throws -> URL {
@@ -67,12 +79,12 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testInitLoadsClipsFromStore() async throws {
-		let fileURL = try makeClipFileInMovies()
+		let fileURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: fileURL) }
 		let expectedClip = Clip(url: fileURL, duration: 12)
 		let store = TestClipStore(fetchResult: .success([expectedClip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		XCTAssertNil(library.loadError)
@@ -84,13 +96,13 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testInitPrunesClipsWhoseFileIsMissing() async throws {
-		let presentURL = try makeClipFileInMovies()
+		let presentURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: presentURL) }
 		let presentClip = Clip(url: presentURL, duration: 10)
 		let missingClip = Clip(url: URL(fileURLWithPath: "/tmp/does-not-exist-\(UUID().uuidString).mov"), duration: 8)
 		let store = TestClipStore(fetchResult: .success([presentClip, missingClip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		XCTAssertNil(library.loadError)
@@ -100,7 +112,7 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testInitDoesNotPruneClipsWhoseFolderIsUnreachable() async throws {
-		let presentURL = try makeClipFileInMovies()
+		let presentURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: presentURL) }
 		let presentClip = Clip(url: presentURL, duration: 10)
 		// An unmounted external drive: the whole parent folder is gone, not just the file.
@@ -108,7 +120,7 @@ final class ClipLibraryTests: XCTestCase {
 			url: URL(fileURLWithPath: "/Volumes/RewindTestOffline-\(UUID().uuidString)/clip.mov"), duration: 8)
 		let store = TestClipStore(fetchResult: .success([presentClip, offlineClip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		XCTAssertEqual(library.clips.map(\.id), [presentClip.id])
@@ -117,7 +129,7 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testInitPrunesClipsWhoseFolderWasDeletedOnAMountedVolume() async throws {
-		let presentURL = try makeClipFileInMovies()
+		let presentURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: presentURL) }
 		let presentClip = Clip(url: presentURL, duration: 10)
 		// The user deleted the old clips folder; the volume it was on is still there.
@@ -125,7 +137,7 @@ final class ClipLibraryTests: XCTestCase {
 			url: URL(fileURLWithPath: "/tmp/RewindDeletedFolder-\(UUID().uuidString)/clip.mov"), duration: 8)
 		let store = TestClipStore(fetchResult: .success([presentClip, orphan]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		XCTAssertEqual(library.clips.map(\.id), [presentClip.id])
@@ -133,10 +145,10 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertEqual(deleted, [orphan.id], "Rows for a deleted folder on a mounted volume must not linger forever")
 	}
 
-	func testInitSetsLoadErrorWhenFetchFails() async {
+	func testInitSetsLoadErrorWhenFetchFails() async throws {
 		let store = TestClipStore(fetchResult: .failure(ClipLibraryTestError.fetchFailed))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		XCTAssertTrue(library.clips.isEmpty)
@@ -144,34 +156,35 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testSuccessfulLoadSweepsUnreferencedProjectFolders() async throws {
-		let projectsDir = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: projectsDir) }
+		let root = try makeTempFolder()
+		let projectsDir = root.appendingPathComponent("Projects", isDirectory: true)
 		let referenced = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
 		let orphan = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
-		for folder in [referenced, orphan] {
+		let otherProject = root.appendingPathComponent("OtherProjects", isDirectory: true).appendingPathComponent(UUID().uuidString, isDirectory: true)
+		for folder in [referenced, orphan, otherProject] {
 			try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 			try Data("{}".utf8).write(to: folder.appendingPathComponent(ClipProject.manifestFileName))
 		}
 		let clip = Clip(url: referenced, duration: 5, kind: .project)
 		let store = TestClipStore(fetchResult: .success([clip]))
 
-		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		let library = try makeLibrary(store: store, projectsFolder: projectsDir)
 		await waitForLoadCompletion(library)
 
 		XCTAssertNil(library.loadError)
 		XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
 		XCTAssertTrue(FileManager.default.fileExists(atPath: referenced.path))
+		XCTAssertTrue(FileManager.default.fileExists(atPath: otherProject.path))
 		XCTAssertEqual(library.clips.map(\.id), [clip.id])
 	}
 
 	func testFailedLoadLeavesProjectFoldersAlone() async throws {
 		let projectsDir = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: projectsDir) }
 		let orphan = projectsDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
 		try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: true)
 		let store = TestClipStore(fetchResult: .failure(ClipLibraryTestError.fetchFailed))
 
-		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		let library = try makeLibrary(store: store, projectsFolder: projectsDir)
 		await waitForLoadCompletion(library)
 
 		XCTAssertNotNil(library.loadError)
@@ -180,12 +193,12 @@ final class ClipLibraryTests: XCTestCase {
 	}
 
 	func testDeleteClipRemovesFileRowAndPublishedEntry() async throws {
-		let fileURL = try makeClipFileInMovies()
+		let fileURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: fileURL) }
 		let clip = Clip(url: fileURL, duration: 5)
 		let store = TestClipStore(fetchResult: .success([clip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 		XCTAssertEqual(library.clips.count, 1)
 
@@ -199,9 +212,8 @@ final class ClipLibraryTests: XCTestCase {
 
 	func testAddClipStoresGivenURLUnchanged() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let store = TestClipStore(fetchResult: .success([]))
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		let sourceURL = try makeClipFile(in: folder)
@@ -222,7 +234,6 @@ final class ClipLibraryTests: XCTestCase {
 
 	func testDeleteProjectClipRemovesTheWholeFolder() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let projectFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
 		try FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
 		try Data("segment".utf8).write(to: projectFolder.appendingPathComponent("segment-000.mov"))
@@ -230,7 +241,7 @@ final class ClipLibraryTests: XCTestCase {
 		let clip = Clip(url: projectFolder, duration: 5, kind: .project)
 		let store = TestClipStore(fetchResult: .success([clip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 		XCTAssertEqual(library.clips.count, 1, "A project clip's folder counts as its file")
 
@@ -244,7 +255,6 @@ final class ClipLibraryTests: XCTestCase {
 
 	func testUpdateProjectWritesManifestAndRefreshesRow() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let projectFolder = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
 		try FileManager.default.createDirectory(at: projectFolder, withIntermediateDirectories: true)
 		var project = ClipProject(
@@ -257,7 +267,7 @@ final class ClipLibraryTests: XCTestCase {
 		let clip = Clip(url: projectFolder, duration: 20, kind: .project)
 		let store = TestClipStore(fetchResult: .success([clip]))
 
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		project.inPoint = 3
@@ -277,10 +287,10 @@ final class ClipLibraryTests: XCTestCase {
 
 	// - exportProject ---
 
-	private func clipsFolderContents() throws -> Set<String> {
-		try FileManager.default.createDirectory(
-			at: ClipStorageLocation.current(), withIntermediateDirectories: true)
-		return Set(try FileManager.default.contentsOfDirectory(atPath: ClipStorageLocation.current().path))
+	private func clipsFolderContents(in root: URL) throws -> Set<String> {
+		let folder = exportsFolder(in: root)
+		try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+		return Set(try FileManager.default.contentsOfDirectory(atPath: folder.path))
 	}
 
 	/// Real 2-track project folder in `directory`; the library gets an empty temp
@@ -305,15 +315,13 @@ final class ClipLibraryTests: XCTestCase {
 		try project.write(to: folder)
 		let clip = Clip(url: folder, duration: project.duration, tags: tags, kind: .project)
 		let store = TestClipStore(fetchResult: .success([clip]))
-		let projectsDir = try makeTempFolder()
-		let library = ClipLibrary(store: store, projectsFolder: projectsDir)
+		let library = try makeLibrary(store: store, in: directory)
 		await waitForLoadCompletion(library)
 		return (clip, library, store, folder)
 	}
 
 	func testExportProjectRendersMutedMixAndRemovesFolder() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let (clip, library, store, projectFolder) = try await makeProjectFixture(
 			in: folder, desktopMuted: true, tags: ["favorite"])
 
@@ -347,7 +355,6 @@ final class ClipLibraryTests: XCTestCase {
 
 	func testExportProjectWithBothTracksMutedYieldsSilence() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let (clip, library, _, _) = try await makeProjectFixture(
 			in: folder, desktopMuted: true, microphoneMuted: true)
 
@@ -360,10 +367,9 @@ final class ClipLibraryTests: XCTestCase {
 
 	func testConcurrentExportsShareOneRender() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let (clip, library, _, _) = try await makeProjectFixture(in: folder)
 
-		let before = try clipsFolderContents()
+		let before = try clipsFolderContents(in: folder)
 		async let first = library.exportProject(clip, container: .mov)
 		async let second = library.exportProject(clip, container: .mov)
 		let (a, b) = try await (first, second)
@@ -371,17 +377,16 @@ final class ClipLibraryTests: XCTestCase {
 
 		XCTAssertEqual(a.id, b.id)
 		XCTAssertEqual(a.url, b.url)
-		let newFiles = try clipsFolderContents().subtracting(before)
+		let newFiles = try clipsFolderContents(in: folder).subtracting(before)
 		XCTAssertEqual(newFiles.count, 1, "Back-to-back exports render once")
 	}
 
 	func testExportProjectFailureLeavesEverythingUntouched() async throws {
 		let folder = try makeTempFolder()
-		defer { try? FileManager.default.removeItem(at: folder) }
 		let (clip, library, _, projectFolder) = try await makeProjectFixture(in: folder)
 		try FileManager.default.removeItem(at: projectFolder.appendingPathComponent("segment-000.mov"))
 
-		let before = try clipsFolderContents()
+		let before = try clipsFolderContents(in: folder)
 		do {
 			_ = try await library.exportProject(clip, container: .mov)
 			XCTFail("Exporting a project with a missing segment must throw")
@@ -391,16 +396,16 @@ final class ClipLibraryTests: XCTestCase {
 			atPath: projectFolder.appendingPathComponent(ClipProject.manifestFileName).path))
 		XCTAssertEqual(library.clips.first?.kind, .project)
 		XCTAssertEqual(library.clips.first?.url, projectFolder)
-		let newFiles = try clipsFolderContents().subtracting(before)
+		let newFiles = try clipsFolderContents(in: folder).subtracting(before)
 		XCTAssertTrue(newFiles.isEmpty, "A failed render must not leave a partial file")
 	}
 
 	func testExportProjectOnFileClipReturnsItUnchanged() async throws {
-		let fileURL = try makeClipFileInMovies()
+		let fileURL = try makeClipFile()
 		defer { try? FileManager.default.removeItem(at: fileURL) }
 		let clip = Clip(url: fileURL, duration: 7)
 		let store = TestClipStore(fetchResult: .success([clip]))
-		let library = ClipLibrary(store: store)
+		let library = try makeLibrary(store: store)
 		await waitForLoadCompletion(library)
 
 		let returned = try await library.exportProject(clip, container: .mov)

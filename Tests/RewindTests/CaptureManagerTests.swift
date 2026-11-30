@@ -161,9 +161,20 @@ final class CaptureManagerTests: XCTestCase {
 	private func makeManager(
 		source: FakeCaptureSource = FakeCaptureSource(),
 		writers: WriterLog = WriterLog(),
+		liveSegmentsFolder: URL? = nil,
 		behavior: @escaping @Sendable (Int) async throws -> Void = { _ in }
 	) -> CaptureManager {
-		CaptureManager(
+		let folder = liveSegmentsFolder ?? FileManager.default.temporaryDirectory
+			.appendingPathComponent("CaptureManagerTests-Live-\(UUID().uuidString)", isDirectory: true)
+		if liveSegmentsFolder == nil {
+			addTeardownBlock {
+				if FileManager.default.fileExists(atPath: folder.path) {
+					try FileManager.default.removeItem(at: folder)
+				}
+			}
+		}
+		return CaptureManager(
+			liveSegmentsFolder: folder,
 			captureSource: source,
 			makeWriter: { _ in writers.makeWriter(behavior: behavior) },
 			inspectSegment: { _ in 10 },
@@ -222,6 +233,26 @@ final class CaptureManagerTests: XCTestCase {
 		XCTAssertTrue(running)
 		XCTAssertEqual(source.events.suffix(3), ["stop-end", "start-begin", "start-end"])
 		await manager.stop()
+	}
+
+	func testStopOnlyRemovesSegmentsFromItsOwnFolder() async throws {
+		let scratch = try makeTempFolder()
+		defer { try? FileManager.default.removeItem(at: scratch) }
+		let live = scratch.appendingPathComponent("Live", isDirectory: true)
+		let unrelated = scratch.appendingPathComponent("OtherLive", isDirectory: true)
+		try FileManager.default.createDirectory(at: unrelated, withIntermediateDirectories: true)
+		let name = "\(LiveSegmentCleanup.prefix)fixture.mov"
+		let ownedSegment = live.appendingPathComponent(name)
+		let unrelatedSegment = unrelated.appendingPathComponent(name)
+		let manager = makeManager(liveSegmentsFolder: live)
+		try await start(manager)
+		try Data([1]).write(to: ownedSegment)
+		try Data([2]).write(to: unrelatedSegment)
+
+		await manager.stop()
+
+		XCTAssertFalse(FileManager.default.fileExists(atPath: ownedSegment.path))
+		XCTAssertEqual(try Data(contentsOf: unrelatedSegment), Data([2]))
 	}
 
 	// - #2: rotations never overlap ---

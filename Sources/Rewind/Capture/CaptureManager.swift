@@ -14,6 +14,7 @@ actor CaptureManager {
     }
 
     private let screenCapture: CaptureSource
+    private let liveSegmentsFolder: URL
     private let captureQueue: DispatchQueue
     private let writerQueue: DispatchQueue
     private let makeWriter: @Sendable () -> SegmentWriter
@@ -76,11 +77,13 @@ actor CaptureManager {
     /// The defaults build the real ScreenCaptureKit/AVAssetWriter pipeline; tests
     /// pass fakes (and a short `segmentDuration`) through the parameters.
     init(
+        liveSegmentsFolder: URL,
         captureSource: CaptureSource? = nil,
         makeWriter: (@Sendable (DispatchQueue) -> SegmentWriter)? = nil,
         inspectSegment: (@Sendable (URL) async throws -> TimeInterval)? = nil,
         segmentDuration: TimeInterval = 10
     ) {
+        self.liveSegmentsFolder = liveSegmentsFolder
         // sse userInteractive QoS for real-time capture processing
         let queue = DispatchQueue(label: "rewind.capture.samples", qos: .userInteractive)
         captureQueue = queue
@@ -200,7 +203,7 @@ actor CaptureManager {
         seconds: TimeInterval,
         desktopAudioVolume: Double = 1,
         microphoneVolume: Double = 1,
-        projectsFolder: URL = ProjectStorage.defaultFolder
+        projectsFolder: URL
     ) async throws -> (folder: URL, project: ClipProject) {
         guard isRunning else { throw CaptureError.noFramesCaptured }
         guard !isSaving else { throw CaptureError.saveInProgress }
@@ -364,9 +367,8 @@ actor CaptureManager {
     }
 
     private func makeSegmentURL() -> URL {
-        let folder = LiveSegmentCleanup.defaultFolder
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent("\(LiveSegmentCleanup.prefix)\(UUID().uuidString).mov")
+        try? FileManager.default.createDirectory(at: liveSegmentsFolder, withIntermediateDirectories: true)
+        return liveSegmentsFolder.appendingPathComponent("\(LiveSegmentCleanup.prefix)\(UUID().uuidString).mov")
     }
 
     private var captureAudioSettings: [String: Any] {
@@ -530,6 +532,6 @@ actor CaptureManager {
     }
 
     private func cleanupTemporaryLiveSegments() {
-        LiveSegmentCleanup.removeAll()
+        LiveSegmentCleanup.removeAll(in: liveSegmentsFolder)
     }
 }

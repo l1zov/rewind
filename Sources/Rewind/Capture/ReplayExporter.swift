@@ -8,7 +8,8 @@ struct ReplayExporter {
         segments: [ReplaySegment],
         seconds: TimeInterval,
         container: CaptureContainer,
-        audioMix: ExportAudioMix = .unity
+        audioMix: ExportAudioMix = .unity,
+        outputURL: URL
     ) async throws -> URL {
         guard !segments.isEmpty else { throw CaptureError.noFramesCaptured }
 
@@ -24,20 +25,21 @@ struct ReplayExporter {
             seconds: max(totalSeconds - clipSeconds, 0), preferredTimescale: timescale)
         let timeRange = CMTimeRange(
             start: startTime, duration: CMTime(seconds: clipSeconds, preferredTimescale: timescale))
-        return try await export(replay, timeRange: timeRange, container: container, audioMix: audioMix)
+        return try await export(replay, timeRange: timeRange, container: container, audioMix: audioMix, outputURL: outputURL)
     }
 
     func export(
         _ replay: ReplayComposition,
         timeRange: CMTimeRange,
         container: CaptureContainer,
-        audioMix: ExportAudioMix = .unity
+        audioMix: ExportAudioMix = .unity,
+        outputURL exportURL: URL
     ) async throws -> URL {
-        let folder = ClipStorageLocation.current()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let exportURL = folder.appendingPathComponent(
-            "Rewind_\(UUID().uuidString).\(container.fileExtension)")
-        try? FileManager.default.removeItem(at: exportURL)
+        try FileManager.default.createDirectory(
+            at: exportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard !FileManager.default.fileExists(atPath: exportURL.path) else {
+            throw CocoaError(.fileWriteFileExists)
+        }
 
         do {
             let reconciledMix = audioMix.reconciled(trackCount: replay.audioTrackCount)

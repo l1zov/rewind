@@ -196,7 +196,9 @@ final class ReplayExporterTests: XCTestCase {
 		]
 
 		let exporter = ReplayExporter()
-		let exportURL = try await exporter.export(segments: segments, seconds: 1.0, container: .mov)
+		let exportURL = try await exporter.export(
+			segments: segments, seconds: 1.0, container: .mov,
+			outputURL: directory.appendingPathComponent("stitched.mov"))
 		defer { try? FileManager.default.removeItem(at: exportURL) }
 
 		let exportedAsset = AVURLAsset(url: exportURL)

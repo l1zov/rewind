@@ -83,8 +83,8 @@ final class AppState: ObservableObject {
 	private var cancellables = Set<AnyCancellable>()
 
 	init(
-		captureManager: CaptureManager = CaptureManager(),
-		clipLibrary: ClipLibrary = ClipLibrary(),
+		captureManager: CaptureManager,
+		clipLibrary: ClipLibrary,
 		discordRPCClient: DiscordRPCClient = DiscordRPCClient(),
 		hotkeyManager: GlobalHotkeyManager = .shared,
 		retryDelay: @escaping (Int) -> TimeInterval = CaptureRetryPolicy.delay(forAttempt:)
@@ -459,7 +459,8 @@ final class AppState: ObservableObject {
 			let (folder, project) = try await captureManager.saveProject(
 				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
 				desktopAudioVolume: Defaults[.desktopAudioVolume].clamped(to: AppSettings.audioGainRange),
-				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioGainRange)
+				microphoneVolume: Defaults[.microphoneVolume].clamped(to: AppSettings.audioGainRange),
+				projectsFolder: clipLibrary.projectsFolder
 			)
 			let clip = try await clipLibrary.addClip(
 				url: folder, duration: project.duration, kind: .project)

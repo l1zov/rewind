@@ -18,6 +18,15 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		try await AVURLAsset(url: url).loadTracks(withMediaType: .audio).count
 	}
 
+	private func export(
+		segments: [ReplaySegment], seconds: TimeInterval, container: CaptureContainer,
+		in directory: URL, audioMix: ExportAudioMix = .unity
+	) async throws -> URL {
+		try await ReplayExporter().export(
+			segments: segments, seconds: seconds, container: container, audioMix: audioMix,
+			outputURL: directory.appendingPathComponent("\(UUID().uuidString).\(container.fileExtension)"))
+	}
+
 	/// True when the `moov` index comes before the media data, i.e. the file can
 	/// start playing (and be previewed) before it is fully downloaded.
 	private func hasIndexAtFront(_ url: URL) throws -> Bool {
@@ -37,8 +46,9 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let recordedTracks = try await audioTrackCount(of: segment.url)
 		XCTAssertEqual(recordedTracks, 2, "Precondition: the writer records the mic as a second track")
 
-		let output = try await ReplayExporter().export(
+		let output = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: output) }
 
@@ -54,12 +64,14 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let segment = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
 
-		let micMuted = try await ReplayExporter().export(
+		let micMuted = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 0))
 		defer { try? FileManager.default.removeItem(at: micMuted) }
-		let desktopMuted = try await ReplayExporter().export(
+		let desktopMuted = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: desktopMuted) }
 
@@ -75,12 +87,14 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let segment = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.8, micAmplitude: nil)
 
-		let full = try await ReplayExporter().export(
+		let full = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: full) }
-		let half = try await ReplayExporter().export(
+		let half = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop], desktopVolume: 0.5, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: half) }
 
@@ -94,12 +108,14 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let segment = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.2, micAmplitude: 0.2)
 
-		let micOnly = try await ReplayExporter().export(
+		let micOnly = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: micOnly) }
-		let micBoosted = try await ReplayExporter().export(
+		let micBoosted = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 0, microphoneVolume: 2))
 		defer { try? FileManager.default.removeItem(at: micBoosted) }
 
@@ -113,8 +129,9 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		defer { try? FileManager.default.removeItem(at: directory) }
 		let segment = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.9, micAmplitude: nil)
 
-		let boosted = try await ReplayExporter().export(
+		let boosted = try await export(
 			segments: [segment], seconds: 4, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop], desktopVolume: 2, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: boosted) }
 
@@ -130,11 +147,12 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let twoTrack = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
 		let silent = try await TestMedia.makeSegment(in: directory, desktopAmplitude: nil, micAmplitude: nil)
 
-		let mixed = try await ReplayExporter().export(
+		let mixed = try await export(
 			segments: [twoTrack], seconds: 3, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: mixed) }
-		let passthrough = try await ReplayExporter().export(segments: [silent], seconds: 3, container: .mp4)
+		let passthrough = try await export(segments: [silent], seconds: 3, container: .mp4, in: directory)
 		defer { try? FileManager.default.removeItem(at: passthrough) }
 
 		XCTAssertTrue(try hasIndexAtFront(mixed), "mixdown path: moov must precede mdat")
@@ -147,8 +165,9 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let segment = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
 
 		// 2 s from the end: starts mid-GOP, which the video copy must handle cleanly
-		let output = try await ReplayExporter().export(
+		let output = try await export(
 			segments: [segment], seconds: 2, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: output) }
 
@@ -183,8 +202,9 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let first = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
 		let second = try await TestMedia.makeSegment(in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5)
 
-		let output = try await ReplayExporter().export(
+		let output = try await export(
 			segments: [first, second], seconds: 8, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: output) }
 
@@ -206,8 +226,9 @@ final class ReplayExporterMixdownTests: XCTestCase {
 		let second = try await TestMedia.makeSegment(
 			in: directory, desktopAmplitude: 0.5, micAmplitude: 0.5, size: CGSize(width: 160, height: 120))
 
-		let output = try await ReplayExporter().export(
+		let output = try await export(
 			segments: [first, second], seconds: 8, container: .mp4,
+			in: directory,
 			audioMix: ExportAudioMix(roles: [.desktop, .microphone], desktopVolume: 1, microphoneVolume: 1))
 		defer { try? FileManager.default.removeItem(at: output) }
 

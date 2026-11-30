@@ -60,13 +60,13 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.replayDuration], 45)
 	}
 
-	func testResetClearsEverySetting() {
+	func testResetClearsEverySetting() throws {
 		Defaults[.replayDuration] = 120
 		Defaults[.frameRate] = .fps30
 		Defaults[.discordRPCEnabled] = false
 		Defaults[.enabledUploadProviderIDs] = [ClipUploadProvider.catboxID]
 
-		AppState().resetToDefaults()
+		try makeTestAppState().resetToDefaults()
 
 		XCTAssertTrue(AppSettings.store.persistentDomain(forName: AppSettings.suiteName)?.isEmpty ?? true)
 		XCTAssertEqual(Defaults[.replayDuration], 30)
@@ -75,8 +75,8 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.enabledUploadProviderIDs], [])
 	}
 
-	func testSideEffectsRunWhateverWritesTheSetting() {
-		let appState = AppState()
+	func testSideEffectsRunWhateverWritesTheSetting() throws {
+		let appState = try makeTestAppState()
 		Defaults[.fileLoggingEnabled] = true
 		XCTAssertTrue(AppLog.fileLoggingEnabled)
 
@@ -84,8 +84,8 @@ final class SettingsTests: XCTestCase {
 		XCTAssertFalse(AppLog.fileLoggingEnabled)
 	}
 
-	func testWritesThatDontChangeTheValueTriggerNoSideEffects() {
-		let appState = AppState()
+	func testWritesThatDontChangeTheValueTriggerNoSideEffects() throws {
+		let appState = try makeTestAppState()
 		Defaults[.fileLoggingEnabled] = true
 		AppLog.fileLoggingEnabled = false
 
@@ -95,8 +95,8 @@ final class SettingsTests: XCTestCase {
 		withExtendedLifetime(appState) {}
 	}
 
-	func testWritesFromAnotherThreadStillRunSideEffects() async {
-		let appState = AppState()
+	func testWritesFromAnotherThreadStillRunSideEffects() async throws {
+		let appState = try makeTestAppState()
 		await Task.detached { Defaults[.fileLoggingEnabled] = true }.value
 		for _ in 0 ..< 50 where !AppLog.fileLoggingEnabled {
 			try? await Task.sleep(nanoseconds: 10_000_000)

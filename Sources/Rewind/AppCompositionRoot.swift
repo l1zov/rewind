@@ -9,7 +9,12 @@ final class AppCompositionRoot {
 	private init() {
 		LegacySettingsMigration.migrateIfNeeded()
 		let hotkeyManager = GlobalHotkeyManager.shared
-		let appState = AppState(hotkeyManager: hotkeyManager)
+		let clipLibrary = ClipLibrary(
+			store: SQLiteClipStore(), projectsFolder: ProjectStorage.defaultFolder,
+			outputFolder: ClipStorageLocation.current, thumbnailCache: .shared)
+		let appState = AppState(
+			captureManager: CaptureManager(liveSegmentsFolder: LiveSegmentCleanup.defaultFolder),
+			clipLibrary: clipLibrary, hotkeyManager: hotkeyManager)
 		let updaterController = UpdaterController()
 
 		self.appState = appState

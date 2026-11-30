@@ -3,8 +3,8 @@ import XCTest
 
 @MainActor
 final class SleepWakeTests: XCTestCase {
-	func testSleepAndWakeUpdatesState() {
-		let appState = AppState()
+	func testSleepAndWakeUpdatesState() throws {
+		let appState = try makeTestAppState()
 		XCTAssertFalse(appState.isAsleep)
 
 		appState.handleSleep()
@@ -15,8 +15,8 @@ final class SleepWakeTests: XCTestCase {
 		XCTAssertFalse(appState.isAsleep)
 	}
 
-	func testStartAlwaysRecordingSkippedWhenAsleep() {
-		let appState = AppState()
+	func testStartAlwaysRecordingSkippedWhenAsleep() throws {
+		let appState = try makeTestAppState()
 		appState.handleSleep()
 
 		appState.startAlwaysRecording()
