@@ -128,6 +128,7 @@ private struct CaptureSettingsPane: View {
 	@ObservedObject var appState: AppState
 	let settingsLocked: Bool
 	@Default(.captureTargetPromptEnabled) private var captureTargetPromptEnabled
+	@Default(.cropMenuBarEnabled) private var cropMenuBarEnabled
 	@Default(.replayDuration) private var replayDuration
 	@Default(.alwaysRecordEnabled) private var alwaysRecordEnabled
 	@Default(.quality) private var quality
@@ -173,6 +174,17 @@ private struct CaptureSettingsPane: View {
 						help: AppState.supportsCaptureTargetPrompt
 							? "When you start recording manually, macOS asks which display, window or app to capture. Turn off to always record the main display."
 							: "Choosing a display, window, or app to capture requires macOS 14 or later."
+					)
+				}
+
+				LabeledContent {
+					Toggle("", isOn: $cropMenuBarEnabled)
+						.labelsHidden()
+						.toggleStyle(.switch)
+				} label: {
+					HelpLabel(
+						"Crop menu bar area",
+						help: "On displays with a camera notch, leaves out the strip at the top of the screen that fullscreen games show as black."
 					)
 				}
 

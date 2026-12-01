@@ -58,8 +58,8 @@ enum CaptureResolutionProvider {
 	private static let nativeDimensionRetryNanos: UInt64 = 200_000_000
 
 	/// returns available resolutions for the main display
-	static func availableResolutions() async -> [CaptureResolution] {
-		guard let (nativeWidth, nativeHeight) = await getNativePixelDimensions() else {
+	static func availableResolutions(cropsNotch: Bool) async -> [CaptureResolution] {
+		guard let (nativeWidth, nativeHeight) = await getNativePixelDimensions(cropsNotch: cropsNotch) else {
 			return []
 		}
 
@@ -93,12 +93,14 @@ enum CaptureResolutionProvider {
 	}
 
 	/// returns the native pixel resolution of the main display
-	static func nativeResolution() async -> CaptureResolution? {
-		guard let (width, height) = await getNativePixelDimensions() else { return nil }
+	static func nativeResolution(cropsNotch: Bool) async -> CaptureResolution? {
+		guard let (width, height) = await getNativePixelDimensions(cropsNotch: cropsNotch) else {
+			return nil
+		}
 		return .native(width: width, height: height)
 	}
 
-	private static func getNativePixelDimensions() async -> (width: Int, height: Int)? {
+	private static func getNativePixelDimensions(cropsNotch: Bool) async -> (width: Int, height: Int)? {
 		for attempt in 1 ... nativeDimensionAttempts {
 			do {
 				let content: SCShareableContent
@@ -132,8 +134,14 @@ enum CaptureResolutionProvider {
 				if #available(macOS 14.0, *) {
 					let scale = CGFloat(filter.pointPixelScale)
 					let contentRect = filter.contentRect
+					let sourceRect = cropsNotch
+						? NotchCrop.sourceRect(
+							contentSize: contentRect.size,
+							topInset: NotchCrop.topInset(displayID: display.displayID)
+						)
+						: nil
 					nativeWidth = finitePixelDimension(contentRect.width * scale) ?? 0
-					nativeHeight = finitePixelDimension(contentRect.height * scale) ?? 0
+					nativeHeight = finitePixelDimension((sourceRect?.height ?? contentRect.height) * scale) ?? 0
 				}
 
 				if nativeWidth <= 1 || nativeHeight <= 1 {

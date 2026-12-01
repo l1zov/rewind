@@ -121,7 +121,8 @@ actor CaptureManager {
         audioCodec: CaptureAudioCodec = .default,
         recordMicrophoneEnabled: Bool = false,
         recordDesktopAudioEnabled: Bool = true,
-        microphoneDeviceID: String? = nil
+        microphoneDeviceID: String? = nil,
+        cropsNotch: Bool = false
     ) async throws {
         try await lifecycle.withLock {
             try await startLocked(
@@ -129,7 +130,7 @@ actor CaptureManager {
                 frameRate: frameRate, videoCodec: videoCodec, audioCodec: audioCodec,
                 recordMicrophoneEnabled: recordMicrophoneEnabled,
                 recordDesktopAudioEnabled: recordDesktopAudioEnabled,
-                microphoneDeviceID: microphoneDeviceID)
+                microphoneDeviceID: microphoneDeviceID, cropsNotch: cropsNotch)
         }
     }
 
@@ -142,7 +143,8 @@ actor CaptureManager {
         audioCodec: CaptureAudioCodec,
         recordMicrophoneEnabled: Bool,
         recordDesktopAudioEnabled: Bool,
-        microphoneDeviceID: String?
+        microphoneDeviceID: String?,
+        cropsNotch: Bool
     ) async throws {
         guard !isRunning else { return }
         consecutiveRotationFailures = 0
@@ -162,7 +164,8 @@ actor CaptureManager {
                 frameRate: frameRate,
                 recordMicrophone: recordMicrophoneEnabled,
                 recordDesktopAudio: recordDesktopAudioEnabled,
-                microphoneDeviceID: microphoneDeviceID
+                microphoneDeviceID: microphoneDeviceID,
+                cropsNotch: cropsNotch
             )
             try configureActiveWriter()
             currentWriter = activeWriter

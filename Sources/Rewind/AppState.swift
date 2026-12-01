@@ -146,6 +146,7 @@ final class AppState: ObservableObject {
 		onChange(.audioCodec) { $0.restartCaptureSilently() }
 		onChange(.recordDesktopAudioEnabled) { $0.restartCaptureSilently() }
 		onChange(.microphoneDeviceID) { $0.restartCaptureSilently() }
+		onChange(.cropMenuBarEnabled) { $0.cropMenuBarSettingChanged() }
 		onChange(.recordMicrophoneEnabled) { $0.microphoneSettingChanged() }
 		onChange(.hotkey) { $0.updateGlobalHotkeys() }
 		onChange(.startRecordingHotkey) { $0.updateGlobalHotkeys() }
@@ -320,7 +321,9 @@ final class AppState: ObservableObject {
 		resolutionLoadingMessage = nil
 		defer { isLoadingResolutions = false }
 
-		let resolutions = await CaptureResolutionProvider.availableResolutions()
+		let resolutions = await CaptureResolutionProvider.availableResolutions(
+			cropsNotch: Defaults[.cropMenuBarEnabled]
+		)
 		if !resolutions.isEmpty {
 			availableResolutions = resolutions
 
@@ -433,6 +436,13 @@ final class AppState: ObservableObject {
 		captureSupervisor.restart()
 	}
 
+	private func cropMenuBarSettingChanged() {
+		Task {
+			await loadAvailableResolutions()
+			restartCaptureSilently()
+		}
+	}
+
 	private func startCaptureManager(contentFilter: UncheckedSendable<SCContentFilter>?) async throws {
 		try await captureManager.start(
 			contentFilter: contentFilter,
@@ -443,7 +453,8 @@ final class AppState: ObservableObject {
 			audioCodec: Defaults[.audioCodec],
 			recordMicrophoneEnabled: Defaults[.recordMicrophoneEnabled],
 			recordDesktopAudioEnabled: Defaults[.recordDesktopAudioEnabled],
-			microphoneDeviceID: Defaults[.microphoneDeviceID]
+			microphoneDeviceID: Defaults[.microphoneDeviceID],
+			cropsNotch: Defaults[.cropMenuBarEnabled]
 		)
 	}
 

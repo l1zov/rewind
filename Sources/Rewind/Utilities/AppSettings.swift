@@ -40,6 +40,7 @@ extension Defaults.Keys {
 	static let audioCodec = Key<CaptureAudioCodec>("audioCodecID", default: .default, suite: AppSettings.store)
 	static let alwaysRecordEnabled = Key<Bool>("alwaysRecordEnabled", default: false, suite: AppSettings.store)
 	static let captureTargetPromptEnabled = Key<Bool>("captureTargetPromptEnabled", default: true, suite: AppSettings.store)
+	static let cropMenuBarEnabled = Key<Bool>("cropMenuBarEnabled", default: true, suite: AppSettings.store)
 
 	// - Audio ---
 	static let recordMicrophoneEnabled = Key<Bool>("recordMicrophoneEnabled", default: false, suite: AppSettings.store)

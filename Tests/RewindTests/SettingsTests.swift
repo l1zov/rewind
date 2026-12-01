@@ -20,6 +20,7 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.replayDuration], 30)
 		XCTAssertEqual(Defaults[.quality], .default)
 		XCTAssertEqual(Defaults[.frameRate], .default)
+		XCTAssertTrue(Defaults[.cropMenuBarEnabled])
 		XCTAssertEqual(Defaults[.videoCodec], .h264)
 		XCTAssertEqual(Defaults[.container], .default)
 		XCTAssertEqual(Defaults[.saveFeedbackSound], .default)

@@ -59,7 +59,7 @@ private final class FakeCaptureSource: CaptureSource, @unchecked Sendable {
 	func startCapture(
 		contentFilter _: UncheckedSendable<SCContentFilter>?, resolution _: CaptureResolution?,
 		quality _: QualityPreset, frameRate _: Int, recordMicrophone _: Bool,
-		recordDesktopAudio _: Bool, microphoneDeviceID _: String?
+		recordDesktopAudio _: Bool, microphoneDeviceID _: String?, cropsNotch _: Bool
 	) async throws {
 		lock.withLock {
 			_startCalls += 1

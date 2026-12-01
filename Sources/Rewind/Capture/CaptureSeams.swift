@@ -20,7 +20,8 @@ protocol CaptureSource: AnyObject, Sendable {
 		frameRate: Int,
 		recordMicrophone: Bool,
 		recordDesktopAudio: Bool,
-		microphoneDeviceID: String?
+		microphoneDeviceID: String?,
+		cropsNotch: Bool
 	) async throws
 	func stopCapture() async
 }

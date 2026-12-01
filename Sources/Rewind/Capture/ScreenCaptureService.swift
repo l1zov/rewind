@@ -84,7 +84,8 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, @unchecked Sendable 
 		frameRate: Int = CaptureFrameRate.default.framesPerSecond,
 		recordMicrophone: Bool = false,
 		recordDesktopAudio: Bool = true,
-		microphoneDeviceID: String? = nil
+		microphoneDeviceID: String? = nil,
+		cropsNotch: Bool = false
 	) async throws {
 		// `stream` is only assigned after `startCapture()` suspends, so a second
 		// concurrent start would otherwise build a second stream and orphan the first.
@@ -120,12 +121,25 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, @unchecked Sendable 
 
 		var nativeWidth = 0
 		var nativeHeight = 0
+		var sourceRect: CGRect?
 
 		if #available(macOS 14.0, *) {
 			let scale = CGFloat(filter.pointPixelScale)
 			let contentRect = filter.contentRect
+			if cropsNotch, filter.style == .display {
+				let size = contentRect.size
+				let displayID = display?.displayID
+				let topInset = await MainActor.run {
+					displayID.map { NotchCrop.topInset(displayID: $0) }
+						?? NotchCrop.topInset(displaySize: size)
+				}
+				sourceRect = NotchCrop.sourceRect(contentSize: size, topInset: topInset)
+				if let sourceRect {
+					AppLog.debug(.capture, "ScreenCaptureService: cropping menu bar area:", sourceRect)
+				}
+			}
 			nativeWidth = finitePixelDimension(contentRect.width * scale) ?? 0
-			nativeHeight = finitePixelDimension(contentRect.height * scale) ?? 0
+			nativeHeight = finitePixelDimension((sourceRect?.height ?? contentRect.height) * scale) ?? 0
 			AppLog.debug(
 				.capture, "ScreenCaptureService: contentRect:", contentRect.width, "x",
 				contentRect.height
@@ -136,6 +150,7 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, @unchecked Sendable 
 		// The display-based fallback only applies to a whole-display capture; a
 		// picker-provided window/app filter always reports a valid contentRect.
 		if nativeWidth <= 1 || nativeHeight <= 1, let display {
+			sourceRect = nil
 			let displayID = display.displayID
 			if let mode = CGDisplayCopyDisplayMode(displayID) {
 				nativeWidth = mode.pixelWidth
@@ -206,6 +221,9 @@ final class ScreenCaptureService: NSObject, SCStreamOutput, @unchecked Sendable 
 		let clampedFrameRate = max(30, min(frameRate, 120))
 		config.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(clampedFrameRate))
 		config.showsCursor = true
+		if let sourceRect {
+			config.sourceRect = sourceRect
+		}
 
 		AppLog.debug(
 			.capture,

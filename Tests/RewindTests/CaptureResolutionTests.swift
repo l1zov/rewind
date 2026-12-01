@@ -23,4 +23,22 @@ final class CaptureResolutionTests: XCTestCase {
 		XCTAssertEqual(resolution.width, 2560)
 		XCTAssertEqual(resolution.height, 1440)
 	}
+
+	func testNotchCropRemovesTopInset() {
+		let rect = NotchCrop.sourceRect(contentSize: CGSize(width: 1512, height: 982), topInset: 38)
+		XCTAssertEqual(rect, CGRect(x: 0, y: 38, width: 1512, height: 944))
+	}
+
+	func testNotchCropIgnoresZeroNegativeAndNonFiniteInset() {
+		let size = CGSize(width: 1512, height: 982)
+		XCTAssertNil(NotchCrop.sourceRect(contentSize: size, topInset: 0))
+		XCTAssertNil(NotchCrop.sourceRect(contentSize: size, topInset: -4))
+		XCTAssertNil(NotchCrop.sourceRect(contentSize: size, topInset: .nan))
+	}
+
+	func testNotchCropIgnoresInsetAtOrAboveHeight() {
+		let size = CGSize(width: 1512, height: 982)
+		XCTAssertNil(NotchCrop.sourceRect(contentSize: size, topInset: 982))
+		XCTAssertNil(NotchCrop.sourceRect(contentSize: size, topInset: 1000))
+	}
 }
