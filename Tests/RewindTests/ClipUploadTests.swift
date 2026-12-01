@@ -19,24 +19,21 @@ final class ClipUploadTests: XCTestCase {
 		}
 	}
 
-	func testLegacyProviderIDsStillResolve() {
+	func testProviderLookupByID() {
 		XCTAssertNotNil(ClipUploadProvider.provider(id: ClipUploadProvider.catboxID))
-		XCTAssertNotNil(ClipUploadProvider.provider(id: ClipUploadProvider.litterboxID))
 		XCTAssertNil(ClipUploadProvider.provider(id: "not-a-host"))
 	}
 
-	func testOnlyLitterboxOffersExpirationOptions() {
-		let withExpiration = ClipUploadProvider.providers.filter(\.supportsExpiration).map(\.id)
-		XCTAssertEqual(withExpiration, [ClipUploadProvider.litterboxID])
-	}
-
-	func testExpirationLookupFallsBackToTheLongestWindow() throws {
-		let litterbox = try XCTUnwrap(
-			ClipUploadProvider.provider(id: ClipUploadProvider.litterboxID)
+	func testEnabledProvidersIgnoreRemovedIDsAndUseCatalogOrder() {
+		let removedIDs = ["snipp", "tempsh", "litterbox", "quax", "kappa"]
+		let storedIDs = ["uguu", "x0at", "catbox"] + removedIDs
+		XCTAssertEqual(
+			ClipUploadProvider.enabled(ids: storedIDs).map(\.id),
+			["catbox", "x0at", "uguu"]
 		)
-		XCTAssertEqual(litterbox.expiration(id: "12h")?.id, "12h")
-		XCTAssertEqual(litterbox.expiration(id: "nonsense")?.id, "72h")
-		XCTAssertEqual(litterbox.expiration(id: nil)?.id, "72h")
+		for id in removedIDs {
+			XCTAssertNil(ClipUploadProvider.provider(id: id), "\(id) is still in the catalog")
+		}
 	}
 
 	// - Response parsing ---
@@ -60,7 +57,7 @@ final class ClipUploadTests: XCTestCase {
 	}
 
 	func testNestedJSONResponseUnescapesSlashes() throws {
-		// uguu.se and qu.ax both answer in this shape, with escaped slashes.
+		// uguu.se answers in this shape, with escaped slashes.
 		let data = Data(#"{"success":true,"files":[{"url":"https:\/\/d.uguu.se\/abc.mp4"}]}"#.utf8)
 		let parser = ClipUploadProvider.ResponseParser.json(
 			path: [.key("files"), .index(0), .key("url")]
@@ -70,11 +67,11 @@ final class ClipUploadTests: XCTestCase {
 	}
 
 	func testTopLevelJSONKeyResponse() throws {
-		let data = Data(#"{"id":"ed3XwN","link":"https://kappa.lol/ed3XwN"}"#.utf8)
+		let data = Data(#"{"id":"ed3XwN","link":"https://example.com/ed3XwN"}"#.utf8)
 		let link = try ClipUploader.parseLink(
 			from: data, provider: provider(parser: .json(path: [.key("link")]))
 		)
-		XCTAssertEqual(link.absoluteString, "https://kappa.lol/ed3XwN")
+		XCTAssertEqual(link.absoluteString, "https://example.com/ed3XwN")
 	}
 
 	func testMissingJSONPathIsRejected() {

@@ -19,13 +19,6 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 		case index(Int)
 	}
 
-	/// A retention window picked at upload time. Only Litterbox offers these.
-	struct ExpirationOption: Hashable, Identifiable, Sendable {
-		/// Sent verbatim as the value of the provider's `expirationFieldName`.
-		let id: String
-		let label: String
-	}
-
 	let id: String
 	let displayName: String
 	/// Shown beside the toggle in Settings.
@@ -40,9 +33,6 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 	/// Checked before uploading so an oversized clip fails immediately instead of
 	/// after a long transfer. `nil` where the host publishes no limit we can rely on.
 	let maxFileSizeBytes: Int64?
-	let expirationFieldName: String?
-	/// Ordered shortest to longest.
-	let expirationOptions: [ExpirationOption]
 
 	init(
 		id: String,
@@ -53,9 +43,7 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 		fileFieldName: String,
 		staticFields: [String: String] = [:],
 		parser: ResponseParser,
-		maxFileSizeBytes: Int64? = nil,
-		expirationFieldName: String? = nil,
-		expirationOptions: [ExpirationOption] = []
+		maxFileSizeBytes: Int64? = nil
 	) {
 		self.id = id
 		self.displayName = displayName
@@ -66,22 +54,6 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 		self.staticFields = staticFields
 		self.parser = parser
 		self.maxFileSizeBytes = maxFileSizeBytes
-		self.expirationFieldName = expirationFieldName
-		self.expirationOptions = expirationOptions
-	}
-
-	var supportsExpiration: Bool {
-		expirationFieldName != nil && !expirationOptions.isEmpty
-	}
-
-	/// Falls back to the longest window when nothing is stored.
-	var defaultExpiration: ExpirationOption? {
-		expirationOptions.last
-	}
-
-	func expiration(id: String?) -> ExpirationOption? {
-		guard let id else { return defaultExpiration }
-		return expirationOptions.first { $0.id == id } ?? defaultExpiration
 	}
 }
 
@@ -104,42 +76,6 @@ extension ClipUploadProvider {
 			maxFileSizeBytes: 200 * 1_000_000
 		),
 		ClipUploadProvider(
-			id: "quax",
-			displayName: "qu.ax",
-			summary: "Kept for about 30 days.",
-			homepage: URL(string: "https://qu.ax")!,
-			endpoint: URL(string: "https://qu.ax/upload.php")!,
-			fileFieldName: "files[]",
-			parser: .json(path: [.key("files"), .index(0), .key("url")])
-		),
-		ClipUploadProvider(
-			id: litterboxID,
-			displayName: "Litterbox",
-			summary: "Temporary Catbox hosting, up to 1 GB. You pick how long it lives.",
-			homepage: URL(string: "https://litterbox.catbox.moe")!,
-			endpoint: URL(string: "https://litterbox.catbox.moe/resources/internals/api.php")!,
-			fileFieldName: "fileToUpload",
-			staticFields: ["reqtype": "fileupload"],
-			parser: .plainText,
-			maxFileSizeBytes: 1_000 * 1_000_000,
-			expirationFieldName: "time",
-			expirationOptions: [
-				ExpirationOption(id: "1h", label: "1 Hour"),
-				ExpirationOption(id: "12h", label: "12 Hours"),
-				ExpirationOption(id: "24h", label: "24 Hours"),
-				ExpirationOption(id: "72h", label: "72 Hours"),
-			]
-		),
-		ClipUploadProvider(
-			id: "tempsh",
-			displayName: "temp.sh",
-			summary: "Short-lived hosting that copes well with big clips.",
-			homepage: URL(string: "https://temp.sh")!,
-			endpoint: URL(string: "https://temp.sh/upload")!,
-			fileFieldName: "file",
-			parser: .plainText
-		),
-		ClipUploadProvider(
 			id: "x0at",
 			displayName: "x0.at",
 			summary: "Temporary hosting; smaller clips are kept longer.",
@@ -147,15 +83,6 @@ extension ClipUploadProvider {
 			endpoint: URL(string: "https://x0.at")!,
 			fileFieldName: "file",
 			parser: .plainText
-		),
-		ClipUploadProvider(
-			id: "kappa",
-			displayName: "kappa.lol",
-			summary: "Quick temporary hosting.",
-			homepage: URL(string: "https://kappa.lol")!,
-			endpoint: URL(string: "https://kappa.lol/api/upload")!,
-			fileFieldName: "file",
-			parser: .json(path: [.key("link")])
 		),
 		ClipUploadProvider(
 			id: "uguu",

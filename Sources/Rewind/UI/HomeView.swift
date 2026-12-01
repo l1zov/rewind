@@ -222,8 +222,6 @@ struct TrimEditorView: View {
 	@State private var isTrimming = false
 	@State private var showExportSheet = false
 	@State private var revealAfterExport = false
-	/// Key kept from when Litterbox was the only host with an expiry choice.
-	@AppStorage("litterboxExpiration") private var uploadExpiration = "72h"
 	@State private var uploadTask: Task<Void, Never>?
 	@State private var uploadProgress: Double = 0.0
 	@State private var uploadErrorMessage: String?
@@ -284,21 +282,8 @@ struct TrimEditorView: View {
 						}
 
 						ForEach(ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)) { provider in
-							if provider.supportsExpiration {
-								Menu("Upload to \(provider.displayName)") {
-									Picker("Expiration", selection: $uploadExpiration) {
-										ForEach(provider.expirationOptions) { option in
-											Text(option.label).tag(option.id)
-										}
-									}
-									Button("Upload") {
-										uploadClip(clip.url, provider: provider)
-									}
-								}
-							} else {
-								Button("Upload to \(provider.displayName)") {
-									uploadClip(clip.url, provider: provider)
-								}
+							Button("Upload to \(provider.displayName)") {
+								uploadClip(clip.url, provider: provider)
 							}
 						}
 					} label: {
@@ -497,11 +482,7 @@ struct TrimEditorView: View {
 
 		uploadTask = Task { @MainActor in
 			do {
-				let link = try await ClipUploader.shared.upload(
-					clipAt: url,
-					provider: provider,
-					expirationID: provider.supportsExpiration ? uploadExpiration : nil
-				) { fraction in
+				let link = try await ClipUploader.shared.upload(clipAt: url, provider: provider) { fraction in
 					Task { @MainActor in uploadProgress = fraction }
 				}
 

@@ -51,7 +51,6 @@ final class ClipUploader: @unchecked Sendable {
 	func upload(
 		clipAt clipURL: URL,
 		provider: ClipUploadProvider,
-		expirationID: String? = nil,
 		onProgress: @escaping @Sendable (Double) -> Void = { _ in }
 	) async throws -> URL {
 		let size = try clipSize(at: clipURL)
@@ -63,7 +62,6 @@ final class ClipUploader: @unchecked Sendable {
 		let bodyURL = try writeMultipartBody(
 			clipURL: clipURL,
 			provider: provider,
-			expirationID: expirationID,
 			boundary: boundary
 		)
 		defer { try? FileManager.default.removeItem(at: bodyURL) }
@@ -132,7 +130,6 @@ final class ClipUploader: @unchecked Sendable {
 	private func writeMultipartBody(
 		clipURL: URL,
 		provider: ClipUploadProvider,
-		expirationID: String?,
 		boundary: String
 	) throws -> URL {
 		let bodyURL = FileManager.default.temporaryDirectory
@@ -148,15 +145,9 @@ final class ClipUploader: @unchecked Sendable {
 		let output = try FileHandle(forWritingTo: bodyURL)
 		defer { try? output.close() }
 
-		var fields = provider.staticFields
-		if let field = provider.expirationFieldName,
-		   let option = provider.expiration(id: expirationID)
-		{
-			fields[field] = option.id
-		}
 		// Sorted so a given upload always produces the same body, which makes two
 		// failing requests comparable.
-		for (name, value) in fields.sorted(by: { $0.key < $1.key }) {
+		for (name, value) in provider.staticFields.sorted(by: { $0.key < $1.key }) {
 			var part = "--\(boundary)\r\n"
 			part += "Content-Disposition: form-data; name=\"\(name)\"\r\n\r\n"
 			part += "\(value)\r\n"
