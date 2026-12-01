@@ -453,4 +453,81 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertEqual(returned.url, clip.url)
 		XCTAssertEqual(returned.kind, .file)
 	}
+
+	// - renderedFile ---
+
+	func testRenderedFileKeepsTheDraftAndReusesTheRender() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, draftFolder) = try await makeDraftFixture(in: folder)
+
+		let url = try await library.renderedFile(for: clip, container: .mov)
+
+		XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL, exportsFolder(in: folder).standardizedFileURL)
+		XCTAssertEqual(url.lastPathComponent, "\(clip.title).mov")
+		let duration = try await AVURLAsset(url: url).load(.duration).seconds
+		XCTAssertEqual(duration, 3, accuracy: 0.15)
+		XCTAssertEqual(library.clips.first?.kind, .draft)
+		XCTAssertTrue(FileManager.default.fileExists(
+			atPath: draftFolder.appendingPathComponent(ClipDraft.manifestFileName).path))
+
+		let modified = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+		let again = try await library.renderedFile(for: clip, container: .mov)
+		XCTAssertEqual(again, url)
+		let remodified = try FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate] as? Date
+		XCTAssertEqual(modified, remodified, "An unchanged draft must not re-render")
+		XCTAssertEqual(try clipsFolderContents(in: folder), [url.lastPathComponent])
+	}
+
+	func testRenderedFileRerendersInPlaceAfterAnEdit() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, draftFolder) = try await makeDraftFixture(in: folder)
+		let first = try await library.renderedFile(for: clip, container: .mov)
+
+		var draft = try ClipDraft.load(from: draftFolder)
+		draft.outPoint = 3
+		let updated = try await library.updateDraft(clip, draft: draft)
+		let second = try await library.renderedFile(for: updated, container: .mov)
+
+		XCTAssertEqual(second, first)
+		let duration = try await AVURLAsset(url: second).load(.duration).seconds
+		XCTAssertEqual(duration, 2, accuracy: 0.15)
+		XCTAssertEqual(try clipsFolderContents(in: folder), [first.lastPathComponent])
+	}
+
+	func testRenderedFileAvoidsUnrelatedFilesWithTheSameName() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, _) = try await makeDraftFixture(in: folder)
+		let exports = exportsFolder(in: folder)
+		try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
+		let unrelated = exports.appendingPathComponent("\(clip.title).mov")
+		try Data([1, 2, 3]).write(to: unrelated)
+
+		let url = try await library.renderedFile(for: clip, container: .mov)
+
+		XCTAssertEqual(url.lastPathComponent, "\(clip.title) 2.mov")
+		XCTAssertEqual(try Data(contentsOf: unrelated), Data([1, 2, 3]))
+	}
+
+	func testDeletingADraftRemovesItsRender() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, draftFolder) = try await makeDraftFixture(in: folder)
+		let url = try await library.renderedFile(for: clip, container: .mov)
+
+		await library.deleteClip(clip)
+
+		XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+		XCTAssertFalse(FileManager.default.fileExists(atPath: draftFolder.path))
+	}
+
+	func testExportingOverTheCachedRenderNameReplacesIt() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, _) = try await makeDraftFixture(in: folder)
+		let cached = try await library.renderedFile(for: clip, container: .mov)
+
+		let exported = try await library.exportDraft(clip, container: .mov, name: clip.title)
+
+		XCTAssertEqual(exported.kind, .file)
+		XCTAssertEqual(exported.url.standardizedFileURL, cached.standardizedFileURL)
+		XCTAssertEqual(try clipsFolderContents(in: folder), [cached.lastPathComponent])
+	}
 }

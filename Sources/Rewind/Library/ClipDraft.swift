@@ -36,6 +36,28 @@ struct ClipDraft: Codable, Equatable {
 	var duration: TimeInterval { outPoint - inPoint }
 }
 
+struct DraftRender: Codable, Equatable {
+	var url: URL
+	var source: ClipDraft
+
+	static let fileName = "render.json"
+
+	static func load(from folder: URL) -> DraftRender? {
+		guard let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)) else { return nil }
+		return try? JSONDecoder().decode(DraftRender.self, from: data)
+	}
+
+	func write(to folder: URL) throws {
+		let data = try JSONEncoder().encode(self)
+		try data.write(to: folder.appendingPathComponent(Self.fileName), options: .atomic)
+	}
+
+	func isCurrent(for draft: ClipDraft, container: CaptureContainer) -> Bool {
+		source == draft && url.pathExtension == container.fileExtension
+			&& FileManager.default.fileExists(atPath: url.path)
+	}
+}
+
 enum DraftStorage {
 	static var defaultFolder: URL {
 		let fileManager = FileManager.default

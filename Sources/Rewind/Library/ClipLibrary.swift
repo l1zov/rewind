@@ -15,6 +15,7 @@ final class ClipLibrary: ObservableObject {
 	private let loadStartedAt = Date()
 	private var loadTask: Task<Void, Never>?
 	private var exportsInFlight: [UUID: Task<Clip, Error>] = [:]
+	private var rendersInFlight: [UUID: Task<URL, Error>] = [:]
 
 	init(
 		store: ClipStore, draftsFolder: URL, outputFolder: @escaping () -> URL,
@@ -49,6 +50,7 @@ final class ClipLibrary: ObservableObject {
 			guard name == nil else { throw DraftExportError.inProgress }
 			return try await existing.value
 		}
+		guard rendersInFlight[clip.id] == nil else { throw DraftExportError.inProgress }
 		let filename = try DraftExportError.filename(
 			name ?? "Rewind_\(UUID().uuidString)", container: container)
 		let task = Task<Clip, Error> { [self] in
@@ -65,22 +67,15 @@ final class ClipLibrary: ObservableObject {
 		let folder = outputFolder()
 		let destination = folder.appendingPathComponent(filename)
 		let fm = FileManager.default
-		guard !fm.fileExists(atPath: destination.path) else { throw DraftExportError.nameInUse }
+		let cachedRender = DraftRender.load(from: clip.url)?.url
+		let replacesCachedRender = cachedRender?.standardizedFileURL == destination.standardizedFileURL
+		guard replacesCachedRender || !fm.fileExists(atPath: destination.path) else {
+			throw DraftExportError.nameInUse
+		}
 		let staging = folder.appendingPathComponent(".Rewind-export-\(UUID().uuidString).\(container.fileExtension)")
 
 		let draft = try ClipDraft.load(from: clip.url)
-		let replay = try await ReplayComposition.build(
-			segmentURLs: draft.segmentURLs(in: clip.url))
-		let start = CMTime(seconds: draft.inPoint, preferredTimescale: 600)
-		let end = CMTime(seconds: min(draft.outPoint, replay.duration.seconds), preferredTimescale: 600)
-		guard end > start else { throw CaptureError.invalidDuration }
-		_ = try await ReplayExporter().export(
-			replay,
-			timeRange: CMTimeRange(start: start, end: end),
-			container: container,
-			audioMix: draft.audioMix,
-			outputURL: staging,
-			encoding: encoding)
+		try await render(draft, in: clip.url, container: container, encoding: encoding, to: staging)
 		defer { try? fm.removeItem(at: staging) }
 
 		let duration = (try? await AVURLAsset(url: staging).load(.duration).seconds) ?? draft.duration
@@ -88,6 +83,9 @@ final class ClipLibrary: ObservableObject {
 		      rendered.kind == .draft, rendered.url == clip.url,
 		      (try? ClipDraft.load(from: clip.url)) == draft else {
 			throw DraftExportError.draftChanged
+		}
+		if let cachedRender {
+			try? fm.removeItem(at: cachedRender)
 		}
 		do {
 			try fm.moveItem(at: staging, to: destination)
@@ -116,9 +114,86 @@ final class ClipLibrary: ObservableObject {
 		return rendered
 	}
 
+	func renderedFile(for clip: Clip, container: CaptureContainer) async throws -> URL {
+		guard clip.kind == .draft else { return clip.url }
+		if let existing = rendersInFlight[clip.id] { return try await existing.value }
+		guard exportsInFlight[clip.id] == nil else { throw DraftExportError.inProgress }
+		let task = Task<URL, Error> { [self] in
+			try await renderNow(clip, container: container)
+		}
+		rendersInFlight[clip.id] = task
+		defer { rendersInFlight[clip.id] = nil }
+		return try await task.value
+	}
+
+	private func renderNow(_ clip: Clip, container: CaptureContainer) async throws -> URL {
+		let draft = try ClipDraft.load(from: clip.url)
+		let previous = DraftRender.load(from: clip.url)
+		if let previous, previous.isCurrent(for: draft, container: container) { return previous.url }
+
+		let fm = FileManager.default
+		let folder = outputFolder()
+		let staging = folder.appendingPathComponent(".Rewind-export-\(UUID().uuidString).\(container.fileExtension)")
+		try await render(draft, in: clip.url, container: container, encoding: .init(), to: staging)
+		defer { try? fm.removeItem(at: staging) }
+
+		guard clips.contains(where: { $0.id == clip.id && $0.kind == .draft && $0.url == clip.url }),
+		      (try? ClipDraft.load(from: clip.url)) == draft else {
+			throw DraftExportError.draftChanged
+		}
+		let destination: URL
+		if let previous, previous.url.pathExtension == container.fileExtension,
+		   previous.url.deletingLastPathComponent().standardizedFileURL == folder.standardizedFileURL,
+		   fm.fileExists(atPath: previous.url.path) {
+			try ClipFileReplacer.replace(at: previous.url, with: staging)
+			destination = previous.url
+		} else {
+			if let previous { try? fm.removeItem(at: previous.url) }
+			destination = try Self.moveToUnusedName(
+				staging, in: folder, stem: clips.first { $0.id == clip.id }?.title ?? clip.title, fileExtension: container.fileExtension)
+		}
+		try DraftRender(url: destination, source: draft).write(to: clip.url)
+		return destination
+	}
+
+	private func render(
+		_ draft: ClipDraft, in folder: URL, container: CaptureContainer,
+		encoding: DraftExportEncoding, to output: URL
+	) async throws {
+		let replay = try await ReplayComposition.build(segmentURLs: draft.segmentURLs(in: folder))
+		let start = CMTime(seconds: draft.inPoint, preferredTimescale: 600)
+		let end = CMTime(seconds: min(draft.outPoint, replay.duration.seconds), preferredTimescale: 600)
+		guard end > start else { throw CaptureError.invalidDuration }
+		_ = try await ReplayExporter().export(
+			replay,
+			timeRange: CMTimeRange(start: start, end: end),
+			container: container,
+			audioMix: draft.audioMix,
+			outputURL: output,
+			encoding: encoding)
+	}
+
+	private static func moveToUnusedName(
+		_ source: URL, in folder: URL, stem: String, fileExtension: String
+	) throws -> URL {
+		for index in 1 ... 1000 {
+			let name = index == 1 ? stem : "\(stem) \(index)"
+			let destination = folder.appendingPathComponent(name).appendingPathExtension(fileExtension)
+			do {
+				try FileManager.default.moveItem(at: source, to: destination)
+				return destination
+			} catch let error as CocoaError where error.code == .fileWriteFileExists {
+				continue
+			}
+		}
+		throw DraftExportError.nameInUse
+	}
+
 	// manifest first: it's the source of truth for drafts
 	func updateDraft(_ clip: Clip, draft: ClipDraft) async throws -> Clip {
-		guard exportsInFlight[clip.id] == nil else { throw DraftExportError.inProgress }
+		guard exportsInFlight[clip.id] == nil, rendersInFlight[clip.id] == nil else {
+			throw DraftExportError.inProgress
+		}
 		try draft.write(to: clip.url)
 		var updatedClip = clip
 		updatedClip.duration = draft.duration
@@ -155,7 +230,7 @@ final class ClipLibrary: ObservableObject {
 	}
 
 	func deleteClip(_ clip: Clip) async {
-		guard exportsInFlight[clip.id] == nil else { return }
+		guard exportsInFlight[clip.id] == nil, rendersInFlight[clip.id] == nil else { return }
 		do {
 			try await store.delete(id: clip.id)
 		} catch {
@@ -164,6 +239,9 @@ final class ClipLibrary: ObservableObject {
 		}
 
 		let fm = FileManager.default
+		if clip.kind == .draft, let render = DraftRender.load(from: clip.url) {
+			try? fm.removeItem(at: render.url)
+		}
 		if clip.url.isFileURL, fm.fileExists(atPath: clip.url.path) {
 			do {
 				try fm.removeItem(at: clip.url)
