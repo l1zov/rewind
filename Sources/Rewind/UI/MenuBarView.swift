@@ -28,8 +28,9 @@ struct MenuBarView: View {
 		Divider()
 
 		Button("Open Last Clip") {
-			appState.clipToOpen = appState.lastClip ?? appState.clipLibrary.clips.first
-			openHome()
+			guard let clip = appState.lastClip ?? appState.clipLibrary.clips.first else { return }
+			NSApp.activate(ignoringOtherApps: true)
+			openWindow(id: "clip", value: clip.id)
 		}
 		.disabled(appState.lastClip == nil && appState.clipLibrary.clips.isEmpty)
 
@@ -210,13 +211,14 @@ struct MenuBarView: View {
 
 	private func showLastClipInFinder() {
 		guard let clip = appState.lastClip ?? appState.clipLibrary.clips.first else { return }
-		if clip.kind == .draft {
-			appState.draftToRevealInFinder = clip.id
-			appState.clipToOpen = clip
-			openHome()
-			return
+		Task { @MainActor in
+			do {
+				let url = try await appState.shareableFile(for: clip)
+				NSWorkspace.shared.activateFileViewerSelecting([url])
+			} catch {
+				AppLog.error(.library, "Failed to prepare clip for Finder:", error)
+			}
 		}
-		NSWorkspace.shared.activateFileViewerSelecting([clip.url])
 	}
 
 	private func openHome() {

@@ -5,7 +5,6 @@ struct DraftExportSheet: View {
 	let clip: Clip
 	let container: CaptureContainer
 	let appState: AppState
-	let revealInFinder: Bool
 	let playbackAsset: AVAsset?
 
 	@Environment(\.dismiss) private var dismiss
@@ -20,11 +19,10 @@ struct DraftExportSheet: View {
 	@State private var isExporting = false
 	@State private var errorMessage: String?
 
-	init(clip: Clip, container: CaptureContainer, appState: AppState, revealInFinder: Bool, playbackAsset: AVAsset?) {
+	init(clip: Clip, container: CaptureContainer, appState: AppState, playbackAsset: AVAsset?) {
 		self.clip = clip
 		self.container = container
 		self.appState = appState
-		self.revealInFinder = revealInFinder
 		self.playbackAsset = playbackAsset
 		_name = State(initialValue: clip.title)
 	}
@@ -202,12 +200,9 @@ struct DraftExportSheet: View {
 		errorMessage = nil
 		defer { isExporting = false }
 		do {
-			let exported = try await appState.exportDraft(
+			_ = try await appState.exportDraft(
 				clip, container: container, name: name, encoding: encoding)
 			dismiss()
-			if revealInFinder {
-				NSWorkspace.shared.activateFileViewerSelecting([exported.url])
-			}
 		} catch {
 			errorMessage = error.localizedDescription
 		}

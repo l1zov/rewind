@@ -1,148 +1,660 @@
-import AVKit
+import AppKit
 import Defaults
 import SwiftUI
 
+private struct HomeToast {
+	enum Style {
+		case preparing
+		case uploading(Double)
+		case success
+		case failure
+	}
+	let id = UUID()
+	var message: String
+	var style: Style
+
+	var isUploading: Bool {
+		if case .uploading = style { return true }
+		return false
+	}
+}
+
+enum LibraryFilter: Hashable {
+	case all
+	case favorites
+	case app(String?)
+	case collection(UUID)
+}
+
 struct HomeView: View {
-	private enum Category: String, CaseIterable {
-		case clips = "Clips"
-		case drafts = "Drafts"
-		case favorites = "Favorites"
+	@ObservedObject var appState: AppState
+	@Default(.librarySort) private var sort
+	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
 
-		var title: LocalizedStringKey { LocalizedStringKey(rawValue) }
+	@Environment(\.openWindow) private var openWindow
+	@State private var filter: LibraryFilter? = .all
+	@State private var selectedClipID: Clip.ID?
+	@State private var searchText = ""
+	@State private var collapsedDays: Set<Date> = []
+	@State private var clipPendingDeletion: Clip?
+	@State private var collectionPendingDeletion: ClipCollection?
+	@State private var prompt: HomePrompt?
+	@State private var errorMessage: String?
+	@State private var toast: HomeToast?
+	@State private var actionTask: Task<Void, Never>?
 
-		var icon: String {
-			switch self {
-			case .clips: "square.grid.2x2"
-			case .drafts: "doc"
-			case .favorites: "heart"
-			}
-		}
+	private let columns = [GridItem(.adaptive(minimum: 200, maximum: 280), spacing: 16)]
 
-		var emptyMessage: LocalizedStringKey {
-			switch self {
-			case .clips: "No clips yet."
-			case .drafts: "No drafts yet."
-			case .favorites: "No favorites yet."
-			}
-		}
+	private struct AppFilterRow: Identifiable {
+		let bundleID: String?
+		let name: String
+		var count: Int
+		var id: String { bundleID ?? "other" }
+	}
 
-		func includes(_ clip: Clip) -> Bool {
-			switch self {
-			case .clips: clip.kind == .file
-			case .drafts: clip.kind == .draft
-			case .favorites: clip.isFavorite
-			}
+	private enum PromptKind {
+		case renameClip(Clip)
+		case newCollection(clip: Clip?)
+		case renameCollection(ClipCollection)
+	}
+
+	private struct HomePrompt: Identifiable {
+		let id = UUID()
+		let kind: PromptKind
+		var text: String
+	}
+
+	private var visibleClips: [Clip] {
+		let clips = appState.clipLibrary.clips.filter(matchesFilter).sorted(by: sortsBefore)
+		guard !searchText.isEmpty else { return clips }
+		return clips.filter {
+			$0.title.localizedCaseInsensitiveContains(searchText)
+				|| ($0.app?.name.localizedCaseInsensitiveContains(searchText) ?? false)
 		}
 	}
 
-	@ObservedObject var appState: AppState
-	@State private var selectedClipID: Clip.ID?
-	@State private var selectedCategory: Category? = .clips
+	private var filterTitle: String {
+		return switch filter ?? .all {
+		case .all: "All clips"
+		case .favorites: "Favorites"
+		case let .app(bundleID): appRows.first { $0.bundleID == bundleID }?.name ?? "Other"
+		case let .collection(id): appState.clipLibrary.collections.first { $0.id == id }?.name ?? "Collection"
+		}
+	}
 
-	private let columns = [GridItem(.adaptive(minimum: 160, maximum: 240), spacing: 16)]
-
-	private var category: Category { selectedCategory ?? .clips }
-
-	private var selectedClip: Clip? {
-		guard let selectedClipID else { return nil }
-		return appState.clipLibrary.clips.first { $0.id == selectedClipID }
+	private var appRows: [AppFilterRow] {
+		var rows: [String?: AppFilterRow] = [:]
+		for clip in appState.clipLibrary.clips {
+			let bundleID = clip.app?.bundleID
+			if var row = rows[bundleID] {
+				row.count += 1
+				rows[bundleID] = row
+			} else {
+				rows[bundleID] = AppFilterRow(bundleID: bundleID, name: clip.app?.name ?? "Other", count: 1)
+			}
+		}
+		return rows.values.sorted {
+			if $0.count != $1.count { return $0.count > $1.count }
+			return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+		}
 	}
 
 	var body: some View {
-		let filteredClips = appState.clipLibrary.clips.filter(category.includes)
+		splitView
+		.navigationTitle(filterTitle)
+		.navigationSubtitle(clipsCountTitle(visibleClips.count))
+		.searchable(text: $searchText, placement: .toolbar, prompt: "Search clips")
+		.toolbar { toolbarContent }
+		.onChange(of: appState.clipLibrary.clips) { reconcileFilter() }
+		.onChange(of: appState.clipLibrary.collections) { reconcileFilter() }
+		.confirmationDialog(
+			"Delete this clip?",
+			isPresented: Binding(get: { clipPendingDeletion != nil }, set: { if !$0 { clipPendingDeletion = nil } }),
+			titleVisibility: .visible,
+			presenting: clipPendingDeletion
+		) { clip in
+			Button("Delete", role: .destructive) { delete(clip) }
+			Button("Cancel", role: .cancel) {}
+		} message: { _ in
+			Text("This permanently deletes the clip from disk.")
+		}
+		.confirmationDialog(
+			"Delete this collection?",
+			isPresented: Binding(get: { collectionPendingDeletion != nil }, set: { if !$0 { collectionPendingDeletion = nil } }),
+			titleVisibility: .visible,
+			presenting: collectionPendingDeletion
+		) { collection in
+			Button("Delete", role: .destructive) {
+				Task {
+					do { try await appState.clipLibrary.deleteCollection(collection) }
+					catch { errorMessage = error.localizedDescription }
+				}
+			}
+			Button("Cancel", role: .cancel) {}
+		} message: { _ in
+			Text("The clips in it are kept.")
+		}
+		.alert(promptTitle, isPresented: Binding(get: { prompt != nil }, set: { if !$0 { prompt = nil } })) {
+			TextField("Name", text: Binding(
+				get: { prompt?.text ?? "" },
+				set: { prompt?.text = $0 }
+			))
+			Button(promptButtonTitle) {
+				if let prompt { submitPrompt(prompt) }
+			}
+			Button("Cancel", role: .cancel) {}
+		}
+		.alert("Couldn't complete", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
+			Button("OK", role: .cancel) {}
+		} message: {
+			Text(errorMessage ?? "")
+		}
+	}
 
+	private var splitView: some View {
 		NavigationSplitView {
-			List(selection: $selectedCategory) {
-				ForEach(Category.allCases, id: \.self) { category in
-					NavigationLink(value: category) {
-						Label(category.title, systemImage: category.icon)
+			sidebar
+				.frame(minWidth: 190)
+		} detail: {
+			content
+				.frame(minWidth: 500)
+		}
+	}
+
+	private var sidebar: some View {
+		List(selection: $filter) {
+			SidebarRow(title: "All clips", systemImage: "square.grid.2x2", count: appState.clipLibrary.clips.count)
+				.tag(LibraryFilter.all)
+			SidebarRow(title: "Favorites", systemImage: "heart", count: appState.clipLibrary.clips.filter { $0.isFavorite }.count)
+				.tag(LibraryFilter.favorites)
+
+			if !appRows.isEmpty {
+				Section("Apps") {
+					ForEach(appRows) { row in
+						HStack {
+							if let bundleID = row.bundleID, let icon = AppIconProvider.shared.icon(forBundleID: bundleID) {
+								Image(nsImage: icon)
+									.resizable()
+									.frame(width: 16, height: 16)
+							} else {
+								Image(systemName: "app.dashed")
+									.frame(width: 16, height: 16)
+							}
+							Text(row.name)
+							Spacer()
+							Text("\(row.count)")
+								.foregroundStyle(.secondary)
+						}
+						.tag(LibraryFilter.app(row.bundleID))
 					}
 				}
 			}
-			.navigationTitle("Library")
-			.frame(minWidth: 150)
-		} content: {
-			ScrollView {
-				if filteredClips.isEmpty {
-					Text(category.emptyMessage)
+
+			Section {
+				if appState.clipLibrary.collections.isEmpty {
+					Text("No collections yet")
 						.foregroundStyle(.secondary)
+						.selectionDisabled()
+				}
+				ForEach(appState.clipLibrary.collections) { collection in
+					Label {
+						HStack {
+							Text(collection.name)
+							Spacer()
+							Text("\(count(in: collection))")
+								.foregroundStyle(.secondary)
+						}
+					} icon: {
+						Image(systemName: "rectangle.stack")
+					}
+					.tag(LibraryFilter.collection(collection.id))
+					.contextMenu {
+						Button("Rename…") {
+							prompt = HomePrompt(kind: .renameCollection(collection), text: collection.name)
+						}
+						Button("Delete…") {
+							collectionPendingDeletion = collection
+						}
+					}
+				}
+			} header: {
+				Text("Collections")
+					.accessibilityHidden(true)
+					.overlay {
+						Menu {
+							newCollectionButton
+						} label: {
+							Color.clear.contentShape(Rectangle())
+						}
+						.menuStyle(.borderlessButton)
+						.menuIndicator(.hidden)
+						.accessibilityLabel("Collections")
+					}
+					.contentShape(Rectangle())
+					.contextMenu { newCollectionButton }
+			}
+		}
+	}
+
+	private var newCollectionButton: some View {
+		Button("New Collection…") {
+			prompt = HomePrompt(kind: .newCollection(clip: nil), text: "")
+		}
+	}
+
+	private var content: some View {
+		ZStack(alignment: .bottom) {
+			ScrollView {
+				if visibleClips.isEmpty {
+					Text(emptyMessage)
+						.foregroundStyle(.secondary)
+						.frame(maxWidth: .infinity)
+						.padding(.top, 80)
+				} else if sort == .longest || sort == .name {
+					clipGrid(visibleClips)
 						.padding()
 				} else {
-					LazyVGrid(columns: columns, spacing: 16) {
-						ForEach(filteredClips) { clip in
-							Button {
-								selectedClipID = clip.id
-							} label: {
-								ClipCard(clip: clip, onFavorite: {
-									appState.clipLibrary.toggleFavorite(clip: clip)
-								}, onDelete: {
-									if selectedClipID == clip.id {
-										selectedClipID = nil
-									}
-									Task { await appState.clipLibrary.deleteClip(clip) }
-									appState.clipWasDeleted(clip)
-								})
-								.overlay(
-									RoundedRectangle(cornerRadius: 8)
-										.stroke(selectedClipID == clip.id ? Color.accentColor : Color.clear, lineWidth: 3)
-								)
+					LazyVStack(alignment: .leading, spacing: 24, pinnedViews: []) {
+						ForEach(dayGroups, id: \.day) { group in
+							VStack(alignment: .leading, spacing: 10) {
+								dayHeader(group)
+								if !collapsedDays.contains(group.day) {
+									clipGrid(group.clips)
+								}
 							}
-							.buttonStyle(.plain)
 						}
 					}
 					.padding()
 				}
 			}
-			.navigationTitle(category.title)
-			.frame(minWidth: 300)
-		} detail: {
-			if let clip = selectedClip {
-				TrimEditorView(clip: clip, appState: appState)
-					.id(clip.id)
-			} else {
-				Text(category == .drafts ? "Select a draft to view and edit." : "Select a clip to view and edit.")
-					.foregroundStyle(.secondary)
+			if let toast {
+				ToastView(toast: toast, cancel: toast.isUploading ? { actionTask?.cancel() } : nil)
+					.padding(.bottom, 18)
+					.transition(.move(edge: .bottom).combined(with: .opacity))
 			}
 		}
-		.onChange(of: category) {
-			if let selectedClip, !category.includes(selectedClip) {
-				selectedClipID = nil
+		.onDeleteCommand {
+			if let clip = appState.clipLibrary.clips.first(where: { $0.id == selectedClipID }) {
+				clipPendingDeletion = clip
 			}
-		}
-		.onChange(of: selectedClip?.kind) { previousKind, kind in
-			if category == .drafts, previousKind == .draft, kind == .file {
-				selectedCategory = .clips
-			}
-		}
-		.onChange(of: appState.clipToOpen?.id) {
-			openRequestedClip()
-		}
-		.onAppear {
-			openRequestedClip()
 		}
 	}
 
-	private func openRequestedClip() {
-		guard let clip = appState.clipToOpen else { return }
-		let currentClip = appState.clipLibrary.clips.first { $0.id == clip.id } ?? clip
-		selectedCategory = currentClip.kind == .draft ? .drafts : .clips
-		selectedClipID = clip.id
-		appState.clipToOpen = nil
+	private func clipGrid(_ clips: [Clip]) -> some View {
+		LazyVGrid(columns: columns, spacing: 16) {
+			ForEach(clips) { clip in
+				HomeClipCard(
+					clip: clip,
+					selected: selectedClipID == clip.id,
+					onFavorite: { appState.clipLibrary.toggleFavorite(clip: clip) }
+				)
+				.contentShape(Rectangle())
+				.onTapGesture(count: 2) {
+					NSApp.activate(ignoringOtherApps: true)
+					openWindow(id: "clip", value: clip.id)
+				}
+				.simultaneousGesture(TapGesture().onEnded { selectedClipID = clip.id })
+				.contextMenu { clipMenu(clip) }
+			}
+		}
+	}
+
+	@ViewBuilder
+	private func clipMenu(_ clip: Clip) -> some View {
+		Button("Open") {
+			NSApp.activate(ignoringOtherApps: true)
+			openWindow(id: "clip", value: clip.id)
+		}
+		Button("Rename…") {
+			prompt = HomePrompt(kind: .renameClip(clip), text: clip.title)
+		}
+		Button(clip.isFavorite ? "Unfavorite" : "Favorite") {
+			appState.clipLibrary.toggleFavorite(clip: clip)
+		}
+		Menu("Add to Collection") {
+			ForEach(appState.clipLibrary.collections) { collection in
+				Button {
+					Task {
+						do {
+							_ = try await appState.clipLibrary.setClip(
+								clip, in: collection, !clip.collectionIDs.contains(collection.id))
+						} catch { errorMessage = error.localizedDescription }
+					}
+				} label: {
+					if clip.collectionIDs.contains(collection.id) {
+						Label(collection.name, systemImage: "checkmark")
+					} else {
+						Text(collection.name)
+					}
+				}
+			}
+			if !appState.clipLibrary.collections.isEmpty { Divider() }
+			Button("New Collection…") {
+				prompt = HomePrompt(kind: .newCollection(clip: clip), text: "")
+			}
+		}
+		if case let .collection(id) = filter ?? .all,
+		   let collection = appState.clipLibrary.collections.first(where: { $0.id == id }) {
+			Button("Remove from \(collection.name)") {
+				Task {
+					do { _ = try await appState.clipLibrary.setClip(clip, in: collection, false) }
+					catch { errorMessage = error.localizedDescription }
+				}
+			}
+		}
+		Divider()
+		Button("Copy") { perform(.copy, on: clip) }
+			.disabled(actionTask != nil)
+		Button("Show in Finder") { perform(.showInFinder, on: clip) }
+			.disabled(actionTask != nil)
+		let providers = ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)
+		if !providers.isEmpty {
+			Menu("Upload to") {
+				ForEach(providers) { provider in
+					Button(provider.displayName) { perform(.upload(provider), on: clip) }
+						.disabled(actionTask != nil)
+				}
+			}
+		}
+		Divider()
+		Button("Delete…", role: .destructive) {
+			clipPendingDeletion = clip
+		}
+	}
+
+	private func dayHeader(_ group: DayGroup) -> some View {
+		Button {
+			if collapsedDays.contains(group.day) {
+				collapsedDays.remove(group.day)
+			} else {
+				collapsedDays.insert(group.day)
+			}
+		} label: {
+			HStack(spacing: 6) {
+				Image(systemName: "chevron.right")
+					.font(.caption.weight(.semibold))
+					.rotationEffect(.degrees(collapsedDays.contains(group.day) ? 0 : 90))
+				Text(dayTitle(group.day))
+					.font(.headline)
+				Text(clipsCountTitle(group.clips.count))
+					.font(.subheadline)
+					.foregroundStyle(.secondary)
+				Spacer()
+			}
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+	}
+
+	@ToolbarContentBuilder
+	private var toolbarContent: some ToolbarContent {
+		ToolbarItemGroup {
+			Menu {
+				Picker("Filter", selection: Binding(get: { filter ?? .all }, set: { filter = $0 })) {
+					Text("All clips").tag(LibraryFilter.all)
+					Text("Favorites").tag(LibraryFilter.favorites)
+					if !appRows.isEmpty {
+						Section("Apps") {
+							ForEach(appRows) { row in
+								Text(row.name).tag(LibraryFilter.app(row.bundleID))
+							}
+						}
+					}
+					if !appState.clipLibrary.collections.isEmpty {
+						Section("Collections") {
+							ForEach(appState.clipLibrary.collections) { collection in
+								Text(collection.name).tag(LibraryFilter.collection(collection.id))
+							}
+						}
+					}
+				}
+				.pickerStyle(.inline)
+			} label: {
+				Label("Filter", systemImage: "line.3.horizontal.decrease")
+					.labelStyle(.iconOnly)
+			}
+			.menuIndicator(.hidden)
+			.help("Filter clips")
+
+			Menu {
+				Picker("Sort", selection: $sort) {
+					ForEach(LibrarySort.allCases) { option in
+						Text(option.label).tag(option)
+					}
+				}
+			} label: {
+				Label("Sort", systemImage: "arrow.up.arrow.down")
+			}
+			.menuIndicator(.hidden)
+			if sort == .newest || sort == .oldest {
+				let isCollapsed = allVisibleDaysCollapsed
+				let title = isCollapsed ? "Expand All" : "Collapse All"
+				Button {
+					if isCollapsed {
+						collapsedDays.subtract(dayGroups.map(\.day))
+					} else {
+						collapsedDays.formUnion(dayGroups.map(\.day))
+					}
+				} label: {
+					Label(title, systemImage: isCollapsed ? "rectangle.expand.vertical" : "rectangle.compress.vertical")
+				}
+				.labelStyle(.iconOnly)
+				.help(title)
+			}
+		}
+	}
+
+	private struct DayGroup {
+		let day: Date
+		let clips: [Clip]
+	}
+
+	private var dayGroups: [DayGroup] {
+		let grouped = Dictionary(grouping: visibleClips) { Calendar.current.startOfDay(for: $0.createdAt) }
+		return grouped.keys.sorted(by: sort == .oldest ? (<) : (>)).map { day in
+			DayGroup(day: day, clips: grouped[day] ?? [])
+		}
+	}
+
+	private var allVisibleDaysCollapsed: Bool {
+		!dayGroups.isEmpty && dayGroups.allSatisfy { collapsedDays.contains($0.day) }
+	}
+
+	private func matchesFilter(_ clip: Clip) -> Bool {
+		return switch filter ?? .all {
+		case .all: true
+		case .favorites: clip.isFavorite
+		case let .app(bundleID): clip.app?.bundleID == bundleID
+		case let .collection(id): clip.collectionIDs.contains(id)
+		}
+	}
+
+	private func sortsBefore(_ first: Clip, _ second: Clip) -> Bool {
+		return switch sort {
+		case .newest: first.createdAt > second.createdAt
+		case .oldest: first.createdAt < second.createdAt
+		case .longest:
+			first.duration == second.duration ? first.createdAt > second.createdAt : first.duration > second.duration
+		case .name:
+			first.title.localizedCaseInsensitiveCompare(second.title) == .orderedAscending
+		}
+	}
+
+	private func count(in collection: ClipCollection) -> Int {
+		appState.clipLibrary.clips.filter { $0.collectionIDs.contains(collection.id) }.count
+	}
+
+	private func reconcileFilter() {
+		switch filter ?? .all {
+		case .all, .favorites:
+			break
+		case let .app(bundleID):
+			if !appState.clipLibrary.clips.contains(where: { $0.app?.bundleID == bundleID }) {
+				filter = .all
+			}
+		case let .collection(id):
+			if !appState.clipLibrary.collections.contains(where: { $0.id == id }) {
+				filter = .all
+			}
+		}
+	}
+
+	private var emptyMessage: String {
+		if !searchText.isEmpty { return "No clips match “\(searchText)”." }
+		return switch filter ?? .all {
+		case .all: "No clips yet."
+		case .favorites: "No favorites yet."
+		case .collection: "No clips in this collection."
+		case .app: "No clips yet."
+		}
+	}
+
+	private func clipsCountTitle(_ count: Int) -> String {
+		count == 1 ? "1 clip" : "\(count) clips"
+	}
+
+	private func dayTitle(_ day: Date) -> String {
+		let calendar = Calendar.current
+		if calendar.isDateInToday(day) { return "Today" }
+		if calendar.isDateInYesterday(day) { return "Yesterday" }
+		let sameYear = calendar.component(.year, from: day) == calendar.component(.year, from: Date())
+		return day.formatted(sameYear
+			? .dateTime.weekday(.wide).day().month(.wide)
+			: .dateTime.weekday(.wide).day().month(.wide).year())
+	}
+
+	private func delete(_ clip: Clip) {
+		if selectedClipID == clip.id { selectedClipID = nil }
+		Task { await appState.clipLibrary.deleteClip(clip) }
+		appState.clipWasDeleted(clip)
+	}
+
+	private var promptTitle: String {
+		guard let prompt else { return "" }
+		return switch prompt.kind {
+		case .renameClip: "Rename Clip"
+		case .newCollection: "New Collection"
+		case .renameCollection: "Rename Collection"
+		}
+	}
+
+	private var promptButtonTitle: String {
+		guard let prompt else { return "OK" }
+		if case .newCollection = prompt.kind { return "Create" }
+		return "Rename"
+	}
+
+	private func submitPrompt(_ submitted: HomePrompt) {
+		Task {
+			do {
+				switch submitted.kind {
+				case let .renameClip(clip):
+					_ = try await appState.clipLibrary.rename(clip, to: submitted.text)
+				case let .newCollection(clip):
+					let collection = try await appState.clipLibrary.createCollection(named: submitted.text)
+					if let clip {
+						_ = try await appState.clipLibrary.setClip(clip, in: collection, true)
+					}
+				case let .renameCollection(collection):
+					try await appState.clipLibrary.renameCollection(collection, to: submitted.text)
+				}
+			} catch {
+				errorMessage = error.localizedDescription
+			}
+		}
+	}
+
+	private enum ShareAction {
+		case copy
+		case showInFinder
+		case upload(ClipUploadProvider)
+	}
+
+	private func perform(_ action: ShareAction, on clip: Clip) {
+		guard actionTask == nil else { return }
+		actionTask = Task { @MainActor in
+			defer { actionTask = nil }
+			let showToast = { (message: String, style: HomeToast.Style) in
+				toast = HomeToast(message: message, style: style)
+				return toast?.id
+			}
+			do {
+				_ = showToast("Preparing clip…", .preparing)
+				let url = try await appState.shareableFile(for: clip)
+				try Task.checkCancellation()
+				switch action {
+				case .copy:
+					NSPasteboard.general.clearContents()
+					NSPasteboard.general.writeObjects([url as NSURL])
+					let id = showToast("Copied", .success)
+					hideToast(id, after: 2.5)
+				case .showInFinder:
+					NSWorkspace.shared.activateFileViewerSelecting([url])
+					toast = nil
+				case let .upload(provider):
+					_ = showToast("Uploading 0%", .uploading(0))
+					let link = try await ClipUploader.shared.upload(clipAt: url, provider: provider) { fraction in
+						Task { @MainActor in
+							guard toast?.isUploading == true else { return }
+							toast?.message = "Uploading \(Int(fraction * 100))%"
+							toast?.style = .uploading(fraction)
+						}
+					}
+					try Task.checkCancellation()
+					NSPasteboard.general.clearContents()
+					NSPasteboard.general.setString(link.absoluteString, forType: .string)
+					let id = showToast("Link copied", .success)
+					hideToast(id, after: 2.5)
+				}
+			} catch is CancellationError {
+				toast = nil
+			} catch {
+				let id = showToast(error.localizedDescription, .failure)
+				hideToast(id, after: 5)
+			}
+		}
+	}
+
+	private func hideToast(_ id: UUID?, after seconds: TimeInterval) {
+		guard let id else { return }
+		Task { @MainActor in
+			try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+			if toast?.id == id { toast = nil }
+		}
 	}
 }
 
-struct ClipCard: View {
-	let clip: Clip
-	let onFavorite: () -> Void
-	let onDelete: () -> Void
-	@State private var thumbnail: NSImage?
-	@State private var showDeleteConfirmation = false
+private struct SidebarRow: View {
+	let title: String
+	let systemImage: String
+	let count: Int
 
 	var body: some View {
-		let title = clip.title
-		VStack {
+		Label {
+			HStack {
+				Text(title)
+				Spacer()
+				Text("\(count)")
+					.foregroundStyle(.secondary)
+			}
+		} icon: {
+			Image(systemName: systemImage)
+		}
+	}
+}
+
+private struct HomeClipCard: View {
+	let clip: Clip
+	let selected: Bool
+	let onFavorite: () -> Void
+	@State private var thumbnail: NSImage?
+	@State private var size: Int64?
+	@State private var hovering = false
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 5) {
 			ZStack(alignment: .bottomTrailing) {
-				if let thumbnail = thumbnail {
+				if let thumbnail {
 					Image(nsImage: thumbnail)
 						.resizable()
 						.aspectRatio(contentMode: .fill)
@@ -155,361 +667,108 @@ struct ClipCard: View {
 						.foregroundStyle(.secondary)
 				}
 
-				HStack(spacing: 6) {
+				Text(durationText)
+					.font(.caption.monospacedDigit())
+					.foregroundStyle(.white)
+					.padding(.horizontal, 6)
+					.padding(.vertical, 2)
+					.background(Capsule().fill(.black.opacity(0.6)))
+					.padding(7)
+
+				if clip.isFavorite || hovering {
 					Button(action: onFavorite) {
 						Image(systemName: clip.isFavorite ? "heart.fill" : "heart")
+							.font(.callout)
 							.foregroundStyle(clip.isFavorite ? .red : .white)
 							.padding(6)
-							.background(Color.black.opacity(0.5))
-							.clipShape(Circle())
+							.background(Circle().fill(.black.opacity(0.55)))
 					}
 					.buttonStyle(.plain)
-
-					Button {
-						showDeleteConfirmation = true
-					} label: {
-						Image(systemName: "trash")
-							.foregroundStyle(.white)
-							.padding(6)
-							.background(Color.black.opacity(0.5))
-							.clipShape(Circle())
-					}
-					.buttonStyle(.plain)
+					.padding(7)
+					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
 				}
-				.padding(8)
 			}
 			.aspectRatio(16 / 9, contentMode: .fit)
-			.cornerRadius(8)
+			.clipShape(RoundedRectangle(cornerRadius: 8))
+			.overlay(
+				RoundedRectangle(cornerRadius: 8)
+					.stroke(selected ? Color.accentColor : .clear, lineWidth: 3)
+			)
+			.onHover { hovering = $0 }
 
-			Text(title)
-				.font(.caption)
+			Text(clip.title)
+				.font(.callout.weight(.semibold))
 				.lineLimit(1)
-				.help(title)
-		}
-		.confirmationDialog(
-			clip.kind == .draft ? "Delete this draft?" : "Delete this clip?",
-			isPresented: $showDeleteConfirmation,
-			titleVisibility: .visible
-		) {
-			Button("Delete", role: .destructive, action: onDelete)
-			Button("Cancel", role: .cancel) {}
-		} message: {
-			Text(clip.kind == .draft
-				? "This permanently deletes the draft from disk."
-				: "This permanently deletes the clip file from disk.")
+				.help(clip.title)
+
+			HStack(spacing: 4) {
+				if let app = clip.app {
+					if let icon = AppIconProvider.shared.icon(forBundleID: app.bundleID) {
+						Image(nsImage: icon)
+							.resizable()
+							.frame(width: 14, height: 14)
+					} else {
+						Image(systemName: "app.dashed")
+							.font(.caption2)
+							.frame(width: 14, height: 14)
+					}
+					Text(app.name)
+				}
+				if clip.app != nil, size != nil { Text("•") }
+				if let size {
+					Text(ByteCountFormatter.string(fromByteCount: size, countStyle: .file))
+				}
+			}
+			.font(.caption)
+			.foregroundStyle(.secondary)
+			.lineLimit(1)
 		}
 		.task(id: clip.url) {
-			let image = await ClipThumbnailCache.shared.thumbnail(for: clip)
+			async let image = ClipThumbnailCache.shared.thumbnail(for: clip)
+			async let bytes = ClipSizeCache.shared.size(for: clip.url)
 			if !Task.isCancelled {
-				thumbnail = image
+				thumbnail = await image
+				size = await bytes
 			}
 		}
 	}
+
+	private var durationText: String {
+		let seconds = max(0, Int(clip.duration.rounded()))
+		return String(format: "%d:%02d", seconds / 60, seconds % 60)
+	}
 }
 
-struct TrimEditorView: View {
-	let clip: Clip
-	@ObservedObject var appState: AppState
-	@State private var draft: ClipDraft?
-	@State private var compositionDuration = CMTime.zero
-
-	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
-	@Default(.container) private var exportContainer
-	@State private var playerView = AVPlayerView()
-	@State private var isUploading = false
-	@State private var uploadSuccess = false
-	@State private var uploadFailed = false
-	@State private var isTrimming = false
-	@State private var showExportSheet = false
-	@State private var revealAfterExport = false
-	@State private var uploadTask: Task<Void, Never>?
-	@State private var uploadProgress: Double = 0.0
-	@State private var uploadErrorMessage: String?
-	@State private var showProgressPopover = false
+private struct ToastView: View {
+	let toast: HomeToast
+	let cancel: (() -> Void)?
 
 	var body: some View {
-		VStack {
-			NativeVideoPlayerWrapper(playerView: playerView)
-		}
-		.toolbar {
-			ToolbarItem {
-				Button("Trim") {
-					if playerView.canBeginTrimming {
-						playerView.beginTrimming { result in
-							if result == .okButton {
-								Task { @MainActor in
-									saveTrimmedClip()
-								}
-							}
-						}
-					}
-				}
-				.disabled(isTrimming)
+		HStack(spacing: 10) {
+			switch toast.style {
+			case .preparing:
+				ProgressView()
+					.controlSize(.small)
+			case .uploading:
+				ProgressView()
+					.controlSize(.small)
+			case .success:
+				Image(systemName: "checkmark.circle.fill")
+					.foregroundStyle(.green)
+			case .failure:
+				Image(systemName: "exclamationmark.triangle.fill")
+					.foregroundStyle(.orange)
 			}
-			if let draft, draft.audioRoles.contains(.desktop) {
-				ToolbarItem {
-					Button {
-						toggleMute(.desktop)
-					} label: {
-						Image(systemName: draft.desktopMuted ? "speaker.slash" : "speaker.wave.2")
-					}
-					.help("Desktop Audio")
-				}
-			}
-			if let draft, draft.audioRoles.contains(.microphone) {
-				ToolbarItem {
-					Button {
-						toggleMute(.microphone)
-					} label: {
-						Image(systemName: draft.microphoneMuted ? "mic.slash" : "mic")
-					}
-					.help("Microphone")
-				}
-			}
-			ToolbarItem {
-				if clip.kind == .draft {
-					Button("Export Draft", systemImage: "tray.and.arrow.up") {
-						revealAfterExport = false
-						showExportSheet = true
-					}
-					.labelStyle(.iconOnly)
-					.help("Export Draft")
-					.disabled(draft == nil || isTrimming)
-				} else {
-					Menu {
-						Button("Copy to clipboard") {
-							copyClipToPasteboard(clip.url)
-						}
-
-						ForEach(ClipUploadProvider.enabled(ids: enabledUploadProviderIDs)) { provider in
-							Button("Upload to \(provider.displayName)") {
-								uploadClip(clip.url, provider: provider)
-							}
-						}
-					} label: {
-						Label("Share", systemImage: "square.and.arrow.up")
-					}
-					.disabled(isUploading)
-					.popover(isPresented: $showProgressPopover, arrowEdge: .bottom) {
-						VStack(spacing: 16) {
-							if uploadSuccess {
-								Image(systemName: "checkmark.circle.fill")
-									.resizable()
-									.frame(width: 32, height: 32)
-									.foregroundStyle(.green)
-								Text("Upload Successful!")
-									.font(.headline)
-								Text("Link copied to clipboard.")
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
-							} else if uploadFailed {
-								Image(systemName: "exclamationmark.triangle.fill")
-									.resizable()
-									.frame(width: 32, height: 32)
-									.foregroundStyle(.orange)
-								Text("Oops! Upload failed.")
-									.font(.headline)
-								Text(uploadErrorMessage ?? "The clip couldn't be uploaded.")
-									.font(.subheadline)
-									.foregroundStyle(.secondary)
-									.multilineTextAlignment(.center)
-							} else {
-								Text("Uploading...")
-									.font(.headline)
-								ProgressView(value: uploadProgress)
-									.progressViewStyle(.linear)
-								HStack {
-									Text("\(Int(uploadProgress * 100))%")
-										.font(.caption)
-										.foregroundStyle(.secondary)
-									Spacer()
-									Button("Cancel") {
-										uploadTask?.cancel()
-									}
-								}
-							}
-						}
-						.padding()
-						.frame(width: 250)
-					}
-				}
+			Text(toast.message)
+				.font(.callout)
+			if let cancel {
+				Button("Cancel", action: cancel)
+					.controlSize(.small)
 			}
 		}
-		.sheet(isPresented: $showExportSheet) {
-			DraftExportSheet(
-				clip: clip, container: exportContainer, appState: appState, revealInFinder: revealAfterExport,
-				playbackAsset: playerView.player?.currentItem?.asset)
-		}
-		.onChange(of: appState.draftToRevealInFinder, initial: true) {
-			guard appState.draftToRevealInFinder == clip.id, clip.kind == .draft else { return }
-			revealAfterExport = true
-			showExportSheet = true
-			appState.draftToRevealInFinder = nil
-		}
-		.task(id: clip.kind) {
-			playerView.showsSharingServiceButton = clip.kind == .file
-			playerView.showsFullScreenToggleButton = true
-			guard clip.kind == .draft else {
-				draft = nil
-				playerView.player = AVPlayer(url: clip.url)
-				return
-			}
-			do {
-				let loaded = try ClipDraft.load(from: clip.url)
-				let (item, duration) = try await DraftPlayback.makePlayerItem(
-					draft: loaded, folder: clip.url)
-				guard !Task.isCancelled else { return }
-				draft = loaded
-				compositionDuration = duration
-				playerView.player = AVPlayer(playerItem: item)
-			} catch {
-				guard !Task.isCancelled else { return }
-				AppLog.error(.library, "Failed to load draft:", error)
-				playerView.player = AVPlayer()
-			}
-		}
+		.padding(.horizontal, 14)
+		.padding(.vertical, 9)
+		.background(Capsule().fill(.regularMaterial))
+		.shadow(radius: 4)
 	}
-
-	private func saveTrimmedClip() {
-		guard let currentItem = playerView.player?.currentItem else { return }
-
-		if clip.kind == .draft {
-			guard var updated = draft else { return }
-			guard updated.applyTrim(
-				start: currentItem.reversePlaybackEndTime,
-				end: currentItem.forwardPlaybackEndTime,
-				compositionDuration: compositionDuration)
-			else { return }
-			isTrimming = true
-			draft = updated
-			Task { @MainActor in
-				do {
-					_ = try await appState.clipLibrary.updateDraft(clip, draft: updated)
-				} catch {
-					AppLog.error(.library, "Failed to save draft trim:", error)
-				}
-				isTrimming = false
-			}
-			return
-		}
-
-		let asset = currentItem.asset
-
-		var start = currentItem.reversePlaybackEndTime
-		var end = currentItem.forwardPlaybackEndTime
-
-		isTrimming = true
-		Task {
-			if !start.isValid { start = .zero }
-			if !end.isValid {
-				end = (try? await asset.load(.duration)) ?? .zero
-			}
-
-			let timeRange = CMTimeRange(start: start, end: end)
-
-			guard let exportSession = AVAssetExportSession(asset: asset, presetName: AVAssetExportPresetPassthrough) else {
-				isTrimming = false
-				return
-			}
-
-			let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(clip.url.pathExtension)
-
-			exportSession.outputURL = tempURL
-			exportSession.outputFileType = clip.url.pathExtension.lowercased() == "mp4" ? .mp4 : .mov
-			exportSession.timeRange = timeRange
-
-			await exportSession.export()
-			if exportSession.status == .completed {
-				do {
-					try ClipFileReplacer.replace(at: clip.url, with: tempURL)
-					// The clip was rewritten in place, so its cached first frame
-					// is no longer the frame it starts on.
-					ClipThumbnailCache.shared.invalidate(clipID: clip.id)
-				} catch {
-					try? FileManager.default.removeItem(at: tempURL)
-					print("Error saving trimmed clip: \(error)")
-				}
-			}
-			isTrimming = false
-		}
-	}
-
-	private func toggleMute(_ role: ExportAudioMix.Role) {
-		guard var updated = draft else { return }
-		switch role {
-		case .desktop: updated.desktopMuted.toggle()
-		case .microphone: updated.microphoneMuted.toggle()
-		}
-		draft = updated
-		if let item = playerView.player?.currentItem {
-			let tracks = (item.asset as? AVComposition)?.tracks(withMediaType: .audio) ?? []
-			item.audioMix = DraftPlayback.audioMix(for: updated, tracks: tracks)
-		}
-		Task { @MainActor in
-			do {
-				_ = try await appState.clipLibrary.updateDraft(clip, draft: updated)
-			} catch {
-				AppLog.error(.library, "Failed to save draft mute:", error)
-			}
-		}
-	}
-
-	private func copyClipToPasteboard(_ url: URL) {
-		NSPasteboard.general.clearContents()
-		NSPasteboard.general.writeObjects([url as NSURL])
-	}
-
-	private func showUploadFailure(_ error: Error, provider: ClipUploadProvider) {
-		isUploading = false
-		uploadSuccess = false
-		uploadErrorMessage = (error as? LocalizedError)?.errorDescription
-		uploadFailed = true
-		Task {
-			try? await Task.sleep(nanoseconds: 5_000_000_000)
-			uploadFailed = false
-			uploadErrorMessage = nil
-			showProgressPopover = false
-		}
-	}
-
-	private func uploadClip(_ url: URL, provider: ClipUploadProvider) {
-		isUploading = true
-		uploadSuccess = false
-		uploadFailed = false
-		uploadErrorMessage = nil
-		showProgressPopover = true
-		uploadProgress = 0.0
-
-		uploadTask = Task { @MainActor in
-			do {
-				let link = try await ClipUploader.shared.upload(clipAt: url, provider: provider) { fraction in
-					Task { @MainActor in uploadProgress = fraction }
-				}
-
-				NSPasteboard.general.clearContents()
-				NSPasteboard.general.setString(link.absoluteString, forType: .string)
-				uploadSuccess = true
-				try? await Task.sleep(nanoseconds: 2_500_000_000)
-				uploadSuccess = false
-				isUploading = false
-				showProgressPopover = false
-			} catch is CancellationError {
-				isUploading = false
-				showProgressPopover = false
-			} catch {
-				AppLog.error(.library, "Upload to \(provider.id) failed:", error)
-				showUploadFailure(error, provider: provider)
-			}
-		}
-	}
-}
-
-struct NativeVideoPlayerWrapper: NSViewRepresentable {
-	let playerView: AVPlayerView
-
-	func makeNSView(context _: Context) -> AVPlayerView {
-		playerView
-	}
-
-	func updateNSView(_: AVPlayerView, context _: Context) {}
 }

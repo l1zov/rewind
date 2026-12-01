@@ -68,6 +68,9 @@ extension Defaults.Keys {
 	static let errorFeedbackVolume = Key<Double>("errorFeedbackVolume", default: 20, suite: AppSettings.store)
 	static let errorFeedbackSound = Key<FeedbackSound>("errorFeedbackSoundID", default: .defaultError, suite: AppSettings.store)
 
+	// - Library ---
+	static let librarySort = Key<LibrarySort>("librarySort", default: .newest, suite: AppSettings.store)
+
 	// - Integrations ---
 	static let discordRPCEnabled = Key<Bool>("discordRPCEnabled", default: true, suite: AppSettings.store)
 	static let shareGamePresenceEnabled = Key<Bool>("shareGamePresenceEnabled", default: true, suite: AppSettings.store)
@@ -75,6 +78,26 @@ extension Defaults.Keys {
 	/// IDs from `ClipUploadProvider.providers`, in the order the user enabled them.
 	// unknown ids are kept so a downgrade then upgrade doesn't switch a host back off
 	static let enabledUploadProviderIDs = Key<[String]>("enabledUploadProviderIDs", default: [], suite: AppSettings.store)
+}
+
+enum LibrarySort: String, Hashable, Identifiable, CaseIterable {
+	case newest
+	case oldest
+	case longest
+	case name
+
+	var id: String { rawValue }
+
+	static var options: [LibrarySort] { allCases }
+
+	var label: String {
+		switch self {
+		case .newest: "Newest first"
+		case .oldest: "Oldest first"
+		case .longest: "Longest first"
+		case .name: "Name"
+		}
+	}
 }
 
 // stored by id; an id dropped from `options` in an update reads back as the key's default
@@ -100,6 +123,7 @@ extension QualityPreset: SettingOption {
 }
 
 extension CaptureFrameRate: SettingOption {}
+extension LibrarySort: SettingOption {}
 extension CaptureContainer: SettingOption {}
 extension CaptureVideoCodec: SettingOption {}
 extension CaptureAudioCodec: SettingOption {}

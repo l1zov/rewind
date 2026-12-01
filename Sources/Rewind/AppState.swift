@@ -18,9 +18,6 @@ final class AppState: ObservableObject {
 	@Published private(set) var isCapturing = false
 	@Published private(set) var lastClip: Clip?
 
-	@Published var clipToOpen: Clip?
-	@Published var draftToRevealInFinder: Clip.ID?
-
 	/// Login-item state lives in the system (via `SMAppService`), not in app
 	/// settings, so this is initialized from and written straight to that store.
 	@Published var launchAtLoginEnabled: Bool = LaunchAtLogin.isEnabled {
@@ -499,6 +496,10 @@ final class AppState: ObservableObject {
 			lastClip = converted
 		}
 		return converted
+	}
+
+	func shareableFile(for clip: Clip) async throws -> URL {
+		try await clipLibrary.renderedFile(for: clip, container: Defaults[.container])
 	}
 
 	private func updateDiscordActivity(_ state: DiscordActivityState) {

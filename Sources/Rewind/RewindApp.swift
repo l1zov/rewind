@@ -26,7 +26,14 @@ struct RewindApp: App {
 		Window("Home", id: "home") {
 			HomeView(appState: appState)
 		}
-		.defaultSize(width: 800, height: 600)
+		.defaultSize(width: 1100, height: 700)
+
+		WindowGroup("Clip", id: "clip", for: UUID.self) { $clipID in
+			if let clipID {
+				ClipWindow(appState: appState, clipID: clipID)
+			}
+		}
+		.defaultSize(width: 960, height: 600)
 
 		Window("Settings", id: "settings-fallback") {
 			SettingsView(appState: appState, updaterController: updaterController)
