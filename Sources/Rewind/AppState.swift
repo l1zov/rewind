@@ -467,6 +467,11 @@ final class AppState: ObservableObject {
 	}
 
 	private func saveReplayAsync() async {
+		let frontmost = NSWorkspace.shared.frontmostApplication
+		let sourceApp = frontmost?.bundleIdentifier.flatMap { bundleID -> ClipSourceApp? in
+			guard bundleID != Bundle.main.bundleIdentifier else { return nil }
+			return ClipSourceApp(bundleID: bundleID, name: frontmost?.localizedName ?? bundleID)
+		}
 		do {
 			let (folder, draft) = try await captureManager.saveDraft(
 				seconds: Defaults[.replayDuration].clamped(to: AppSettings.replayDurationRange),
@@ -475,7 +480,7 @@ final class AppState: ObservableObject {
 				draftsFolder: clipLibrary.draftsFolder
 			)
 			let clip = try await clipLibrary.addClip(
-				url: folder, duration: draft.duration, kind: .draft)
+				url: folder, duration: draft.duration, kind: .draft, app: sourceApp)
 			lastClip = clip
 			playFeedback(.saved)
 			refreshStorageWarning()

@@ -7,6 +7,7 @@ private actor TestClipStore: ClipStore {
 	private let fetchResult: Result<[Clip], Error>
 	private var saved: [Clip] = []
 	private var deleted: [UUID] = []
+	private var collections: [ClipCollection] = []
 
 	init(fetchResult: Result<[Clip], Error>) {
 		self.fetchResult = fetchResult
@@ -23,6 +24,23 @@ private actor TestClipStore: ClipStore {
 
 	func delete(id: UUID) async throws {
 		deleted.append(id)
+	}
+
+	func fetchCollections() async throws -> [ClipCollection] {
+		collections
+	}
+
+	func save(collection: ClipCollection) async throws {
+		collections.removeAll { $0.id == collection.id }
+		collections.append(collection)
+	}
+
+	func deleteCollection(id: UUID) async throws {
+		collections.removeAll { $0.id == id }
+	}
+
+	func storedCollections() -> [ClipCollection] {
+		collections
 	}
 
 	func savedClips() -> [Clip] {
@@ -529,5 +547,148 @@ final class ClipLibraryTests: XCTestCase {
 		XCTAssertEqual(exported.kind, .file)
 		XCTAssertEqual(exported.url.standardizedFileURL, cached.standardizedFileURL)
 		XCTAssertEqual(try clipsFolderContents(in: folder), [cached.lastPathComponent])
+	}
+
+	// - rename ---
+
+	private func makeFileClipLibrary(named name: String = "Original") async throws -> (Clip, ClipLibrary, URL) {
+		let folder = try makeTempFolder()
+		let url = folder.appendingPathComponent("\(name).mov")
+		try Data([1, 2, 3]).write(to: url)
+		let clip = Clip(url: url, duration: 5)
+		let library = try makeLibrary(store: TestClipStore(fetchResult: .success([clip])))
+		await waitForLoadCompletion(library)
+		return (clip, library, folder)
+	}
+
+	func testRenameFileClipMovesTheFile() async throws {
+		let (clip, library, folder) = try await makeFileClipLibrary()
+
+		let renamed = try await library.rename(clip, to: "  Clutch round  ")
+
+		let expected = folder.appendingPathComponent("Clutch round.mov")
+		XCTAssertEqual(renamed.url, expected)
+		XCTAssertEqual(renamed.title, "Clutch round")
+		XCTAssertNil(renamed.name)
+		XCTAssertFalse(FileManager.default.fileExists(atPath: clip.url.path))
+		XCTAssertEqual(try Data(contentsOf: expected), Data([1, 2, 3]))
+		XCTAssertEqual(library.clips.first?.url, expected)
+	}
+
+	func testCaseOnlyRenameOfFileClipSucceeds() async throws {
+		let (clip, library, folder) = try await makeFileClipLibrary(named: "clutch")
+
+		let renamed = try await library.rename(clip, to: "Clutch")
+
+		XCTAssertEqual(renamed.title, "Clutch")
+		let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+		XCTAssertEqual(names, ["Clutch.mov"])
+	}
+
+	func testRenameOntoAnExistingFileThrowsAndChangesNothing() async throws {
+		let (clip, library, folder) = try await makeFileClipLibrary()
+		let other = folder.appendingPathComponent("Taken.mov")
+		try Data([9]).write(to: other)
+
+		do {
+			_ = try await library.rename(clip, to: "Taken")
+			XCTFail("Expected nameInUse")
+		} catch DraftExportError.nameInUse {}
+
+		XCTAssertTrue(FileManager.default.fileExists(atPath: clip.url.path))
+		XCTAssertEqual(try Data(contentsOf: other), Data([9]))
+		XCTAssertEqual(library.clips.first?.url, clip.url)
+	}
+
+	func testRenameRejectsInvalidNames() async throws {
+		let (clip, library, _) = try await makeFileClipLibrary()
+		for name in ["", "   ", ".hidden", "a/b", "a:b"] {
+			do {
+				_ = try await library.rename(clip, to: name)
+				XCTFail("Expected invalidName for \(name)")
+			} catch DraftExportError.invalidName {}
+		}
+		XCTAssertTrue(FileManager.default.fileExists(atPath: clip.url.path))
+	}
+
+	func testRenameDraftMovesItsCachedRender() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, draftFolder) = try await makeDraftFixture(in: folder)
+		let rendered = try await library.renderedFile(for: clip, container: .mov)
+
+		let renamed = try await library.rename(clip, to: "Ace")
+
+		XCTAssertEqual(renamed.name, "Ace")
+		XCTAssertEqual(renamed.title, "Ace")
+		XCTAssertEqual(renamed.kind, .draft)
+		XCTAssertFalse(FileManager.default.fileExists(atPath: rendered.path))
+		let render = try XCTUnwrap(DraftRender.load(from: draftFolder))
+		XCTAssertEqual(render.url.lastPathComponent, "Ace.mov")
+		XCTAssertTrue(FileManager.default.fileExists(atPath: render.url.path))
+		let again = try await library.renderedFile(for: renamed, container: .mov)
+		XCTAssertEqual(again, render.url)
+	}
+
+	func testRenderAfterRenamingADraftUsesTheNewTitle() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, _) = try await makeDraftFixture(in: folder)
+
+		_ = try await library.rename(clip, to: "Ace")
+		let url = try await library.renderedFile(for: clip, container: .mov)
+
+		XCTAssertEqual(url.lastPathComponent, "Ace.mov")
+	}
+
+	func testExportClearsTheDraftName() async throws {
+		let folder = try makeTempFolder()
+		let (clip, library, _, _) = try await makeDraftFixture(in: folder)
+		let renamed = try await library.rename(clip, to: "Ace")
+
+		let exported = try await library.exportDraft(renamed, container: .mov, name: "Final")
+
+		XCTAssertNil(exported.name)
+		XCTAssertEqual(exported.title, "Final")
+	}
+
+	// - collections ---
+
+	func testCollectionsCreateAddRemoveAndRejectDuplicates() async throws {
+		let (clip, library, _) = try await makeFileClipLibrary()
+
+		let best = try await library.createCollection(named: " Best of the week ")
+		XCTAssertEqual(best.name, "Best of the week")
+		XCTAssertEqual(library.collections.map(\.id), [best.id])
+		do {
+			_ = try await library.createCollection(named: "best OF the week")
+			XCTFail("Expected nameInUse")
+		} catch ClipCollectionError.nameInUse {}
+		do {
+			_ = try await library.createCollection(named: "  ")
+			XCTFail("Expected invalidName")
+		} catch ClipCollectionError.invalidName {}
+
+		let added = try await library.setClip(clip, in: best, true)
+		XCTAssertEqual(added.collectionIDs, [best.id])
+		_ = try await library.setClip(added, in: best, true)
+		XCTAssertEqual(library.clips.first?.collectionIDs, [best.id])
+
+		let removed = try await library.setClip(added, in: best, false)
+		XCTAssertEqual(removed.collectionIDs, [])
+		XCTAssertEqual(library.clips.first?.collectionIDs, [])
+	}
+
+	func testDeleteCollectionStripsMembershipAndKeepsClips() async throws {
+		let (clip, library, _) = try await makeFileClipLibrary()
+		let best = try await library.createCollection(named: "Best")
+		let other = try await library.createCollection(named: "Other")
+		_ = try await library.setClip(clip, in: best, true)
+		_ = try await library.setClip(clip, in: other, true)
+
+		try await library.deleteCollection(best)
+
+		XCTAssertEqual(library.collections.map(\.id), [other.id])
+		XCTAssertEqual(library.clips.count, 1)
+		XCTAssertEqual(library.clips.first?.collectionIDs, [other.id])
+		XCTAssertTrue(FileManager.default.fileExists(atPath: clip.url.path))
 	}
 }

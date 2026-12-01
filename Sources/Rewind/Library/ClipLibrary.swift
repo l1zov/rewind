@@ -5,6 +5,7 @@ import SQLite3
 @MainActor
 final class ClipLibrary: ObservableObject {
 	@Published private(set) var clips: [Clip] = []
+	@Published private(set) var collections: [ClipCollection] = []
 	@Published private(set) var isLoading = true
 	@Published private(set) var loadError: Error?
 
@@ -34,8 +35,8 @@ final class ClipLibrary: ObservableObject {
 		loadTask?.cancel()
 	}
 
-	func addClip(url: URL, duration: TimeInterval, kind: Clip.Kind = .file) async throws -> Clip {
-		var clip = Clip(url: url, duration: duration, kind: kind)
+	func addClip(url: URL, duration: TimeInterval, kind: Clip.Kind = .file, app: ClipSourceApp? = nil) async throws -> Clip {
+		var clip = Clip(url: url, duration: duration, kind: kind, app: app)
 		clip = try await store.save(clip: clip)
 		clips.insert(clip, at: 0)
 		return clip
@@ -95,6 +96,7 @@ final class ClipLibrary: ObservableObject {
 
 		rendered.kind = .file
 		rendered.url = destination
+		rendered.name = nil
 		rendered.duration = duration.isFinite && duration > 0 ? duration : draft.duration
 		do {
 			rendered = try await store.save(clip: rendered)
@@ -189,6 +191,139 @@ final class ClipLibrary: ObservableObject {
 		throw DraftExportError.nameInUse
 	}
 
+	private static func sameFile(_ first: URL, _ second: URL) -> Bool {
+		let keys: Set<URLResourceKey> = [.fileResourceIdentifierKey]
+		let firstID = try? first.resourceValues(forKeys: keys).fileResourceIdentifier
+		let secondID = try? second.resourceValues(forKeys: keys).fileResourceIdentifier
+		guard let firstID, let secondID else { return false }
+		return firstID.isEqual(secondID)
+	}
+
+	func rename(_ clip: Clip, to newName: String) async throws -> Clip {
+		guard exportsInFlight[clip.id] == nil, rendersInFlight[clip.id] == nil else {
+			throw DraftExportError.inProgress
+		}
+		let current = clips.first { $0.id == clip.id } ?? clip
+		let render = current.kind == .draft ? DraftRender.load(from: current.url) : nil
+		let stem = try DraftExportError.validatedStem(
+			newName, fileExtension: render?.url.pathExtension ?? current.url.pathExtension.nonEmpty ?? "mov")
+		guard stem != current.title else { return current }
+		let fm = FileManager.default
+
+		switch current.kind {
+		case .file:
+			let destination = current.url.deletingLastPathComponent()
+				.appendingPathComponent(stem)
+				.appendingPathExtension(current.url.pathExtension)
+			if fm.fileExists(atPath: destination.path), !Self.sameFile(current.url, destination) {
+				throw DraftExportError.nameInUse
+			}
+			try fm.moveItem(at: current.url, to: destination)
+			var updated = current
+			updated.url = destination
+			updated.name = nil
+			do {
+				updated = try await store.save(clip: updated)
+			} catch {
+				try? fm.moveItem(at: destination, to: current.url)
+				throw error
+			}
+			if let index = clips.firstIndex(where: { $0.id == updated.id }) {
+				clips[index] = updated
+			}
+			return updated
+
+		case .draft:
+			var updated = current
+			updated.name = stem
+			var movedRender: (from: URL, to: URL, render: DraftRender)?
+			if let render, fm.fileExists(atPath: render.url.path) {
+				let destination = render.url.deletingLastPathComponent()
+					.appendingPathComponent(stem)
+					.appendingPathExtension(render.url.pathExtension)
+				if fm.fileExists(atPath: destination.path), !Self.sameFile(render.url, destination) {
+					throw DraftExportError.nameInUse
+				}
+				try fm.moveItem(at: render.url, to: destination)
+				var moved = render
+				moved.url = destination
+				try moved.write(to: current.url)
+				movedRender = (render.url, destination, render)
+			}
+			do {
+				updated = try await store.save(clip: updated)
+			} catch {
+				if let movedRender {
+					try? fm.moveItem(at: movedRender.to, to: movedRender.from)
+					try? movedRender.render.write(to: current.url)
+				}
+				throw error
+			}
+			if let index = clips.firstIndex(where: { $0.id == updated.id }) {
+				clips[index] = updated
+			}
+			return updated
+		}
+	}
+
+	private static func validatedCollectionName(_ name: String, existing: [ClipCollection], excluding excludedID: UUID? = nil) throws -> String {
+		let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+		guard !trimmed.isEmpty else { throw ClipCollectionError.invalidName }
+		guard !existing.contains(where: {
+			$0.id != excludedID && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame
+		}) else { throw ClipCollectionError.nameInUse }
+		return trimmed
+	}
+
+	func createCollection(named name: String) async throws -> ClipCollection {
+		let name = try Self.validatedCollectionName(name, existing: collections)
+		let collection = ClipCollection(name: name)
+		try await store.save(collection: collection)
+		collections.append(collection)
+		collections.sort { $0.createdAt < $1.createdAt }
+		return collection
+	}
+
+	func renameCollection(_ collection: ClipCollection, to name: String) async throws {
+		let name = try Self.validatedCollectionName(name, existing: collections, excluding: collection.id)
+		guard var updated = collections.first(where: { $0.id == collection.id }) else { return }
+		updated.name = name
+		try await store.save(collection: updated)
+		if let index = collections.firstIndex(where: { $0.id == collection.id }) {
+			collections[index] = updated
+		}
+	}
+
+	func deleteCollection(_ collection: ClipCollection) async throws {
+		for clip in clips where clip.collectionIDs.contains(collection.id) {
+			var updated = clip
+			updated.collectionIDs.removeAll { $0 == collection.id }
+			updated = try await store.save(clip: updated)
+			if let index = clips.firstIndex(where: { $0.id == updated.id }) {
+				clips[index] = updated
+			}
+		}
+		try await store.deleteCollection(id: collection.id)
+		collections.removeAll { $0.id == collection.id }
+	}
+
+	func setClip(_ clip: Clip, in collection: ClipCollection, _ isMember: Bool) async throws -> Clip {
+		var updated = clips.first { $0.id == clip.id } ?? clip
+		if isMember {
+			if !updated.collectionIDs.contains(collection.id) {
+				updated.collectionIDs.append(collection.id)
+			}
+		} else {
+			updated.collectionIDs.removeAll { $0 == collection.id }
+		}
+		guard updated != (clips.first { $0.id == clip.id } ?? clip) else { return updated }
+		updated = try await store.save(clip: updated)
+		if let index = clips.firstIndex(where: { $0.id == updated.id }) {
+			clips[index] = updated
+		}
+		return updated
+	}
+
 	// manifest first: it's the source of truth for drafts
 	func updateDraft(_ clip: Clip, draft: ClipDraft) async throws -> Clip {
 		guard exportsInFlight[clip.id] == nil, rendersInFlight[clip.id] == nil else {
@@ -260,6 +395,12 @@ final class ClipLibrary: ObservableObject {
 		loadError = nil
 		do {
 			clips = await pruningMissingFiles(from: try await store.fetchAll())
+			do {
+				collections = try await store.fetchCollections()
+			} catch {
+				collections = []
+				AppLog.error(.library, "ClipLibrary: failed to load collections:", error)
+			}
 			let referenced = Set(clips.lazy
 				.filter { $0.kind == .draft }
 				.map { $0.url.standardizedFileURL.resolvingSymlinksInPath().path })
@@ -312,6 +453,9 @@ protocol ClipStore: Actor {
 	func fetchAll() async throws -> [Clip]
 	func save(clip: Clip) async throws -> Clip
 	func delete(id: UUID) async throws
+	func fetchCollections() async throws -> [ClipCollection]
+	func save(collection: ClipCollection) async throws
+	func deleteCollection(id: UUID) async throws
 }
 
 enum ClipStoreError: Error {
@@ -361,7 +505,7 @@ actor SQLiteClipStore: ClipStore {
 	func fetchAll() async throws -> [Clip] {
 		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
 		let sql = """
-		SELECT id, url, created_at, duration, tags, kind
+		SELECT id, url, created_at, duration, tags, kind, name, app_bundle_id, app_name, collection_ids
 		FROM clips
 		ORDER BY created_at DESC;
 		"""
@@ -393,7 +537,18 @@ actor SQLiteClipStore: ClipStore {
 			let tags = (try? decoder.decode([String].self, from: tagsData)) ?? []
 			let kind = sqlite3_column_text(statement, 5)
 				.flatMap { Clip.Kind(rawValue: String(cString: $0)) } ?? .file
-			results.append(Clip(id: id, url: url, createdAt: createdAt, duration: duration, tags: tags, kind: kind))
+			let customName = sqlite3_column_text(statement, 6).map { String(cString: $0) }
+			let appBundleID = sqlite3_column_text(statement, 7).map { String(cString: $0) }
+			let appName = sqlite3_column_text(statement, 8).map { String(cString: $0) }
+			let collectionIDsString = sqlite3_column_text(statement, 9).map { String(cString: $0) } ?? "[]"
+			let collectionIDs = ((try? decoder.decode([String].self, from: Data(collectionIDsString.utf8))) ?? [])
+				.compactMap(UUID.init(uuidString:))
+			let app = appBundleID.flatMap { bundleID in
+				appName.map { ClipSourceApp(bundleID: bundleID, name: $0) }
+			}
+			results.append(Clip(
+				id: id, url: url, createdAt: createdAt, duration: duration, tags: tags, kind: kind,
+				name: customName, app: app, collectionIDs: collectionIDs))
 		}
 		return results
 	}
@@ -401,8 +556,8 @@ actor SQLiteClipStore: ClipStore {
 	func save(clip: Clip) async throws -> Clip {
 		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
 		let sql = """
-		INSERT OR REPLACE INTO clips (id, url, created_at, duration, tags, kind)
-		VALUES (?, ?, ?, ?, ?, ?);
+		INSERT OR REPLACE INTO clips (id, url, created_at, duration, tags, kind, name, app_bundle_id, app_name, collection_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 		"""
 		var statement: OpaquePointer?
 		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
@@ -419,6 +574,11 @@ actor SQLiteClipStore: ClipStore {
 		sqlite3_bind_double(statement, 4, clip.duration)
 		bindText(statement, 5, tagsString)
 		bindText(statement, 6, clip.kind.rawValue)
+		bindOptionalText(statement, 7, clip.name)
+		bindOptionalText(statement, 8, clip.app?.bundleID)
+		bindOptionalText(statement, 9, clip.app?.name)
+		let collectionData = (try? encoder.encode(clip.collectionIDs.map(\.uuidString))) ?? Data("[]".utf8)
+		bindText(statement, 10, String(decoding: collectionData, as: UTF8.self))
 
 		guard sqlite3_step(statement) == SQLITE_DONE else {
 			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
@@ -442,6 +602,57 @@ actor SQLiteClipStore: ClipStore {
 		}
 	}
 
+	func fetchCollections() async throws -> [ClipCollection] {
+		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
+		let sql = "SELECT id, name, created_at FROM collections ORDER BY created_at ASC;"
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
+		}
+		defer { sqlite3_finalize(statement) }
+		var results: [ClipCollection] = []
+		while sqlite3_step(statement) == SQLITE_ROW {
+			guard let idText = sqlite3_column_text(statement, 0),
+			      let nameText = sqlite3_column_text(statement, 1),
+			      let id = UUID(uuidString: String(cString: idText)) else { continue }
+			results.append(ClipCollection(
+				id: id,
+				name: String(cString: nameText),
+				createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2))))
+		}
+		return results
+	}
+
+	func save(collection: ClipCollection) async throws {
+		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
+		let sql = "INSERT OR REPLACE INTO collections (id, name, created_at) VALUES (?, ?, ?);"
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
+		}
+		defer { sqlite3_finalize(statement) }
+		bindText(statement, 1, collection.id.uuidString)
+		bindText(statement, 2, collection.name)
+		sqlite3_bind_double(statement, 3, collection.createdAt.timeIntervalSince1970)
+		guard sqlite3_step(statement) == SQLITE_DONE else {
+			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
+		}
+	}
+
+	func deleteCollection(id: UUID) async throws {
+		guard let db = db.pointer else { throw ClipStoreError.sqliteFailure("Database unavailable") }
+		let sql = "DELETE FROM collections WHERE id = ?;"
+		var statement: OpaquePointer?
+		guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
+			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
+		}
+		defer { sqlite3_finalize(statement) }
+		bindText(statement, 1, id.uuidString)
+		guard sqlite3_step(statement) == SQLITE_DONE else {
+			throw ClipStoreError.sqliteFailure(sqliteErrorMessage(db))
+		}
+	}
+
 	private static func openDB(at url: URL) -> OpaquePointer? {
 		var openedDB: OpaquePointer?
 		if sqlite3_open_v2(url.path, &openedDB, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, nil) != SQLITE_OK {
@@ -459,9 +670,18 @@ actor SQLiteClipStore: ClipStore {
 		  created_at REAL NOT NULL,
 		  duration REAL NOT NULL,
 		  tags TEXT NOT NULL,
-		  kind TEXT NOT NULL DEFAULT 'file'
+		  kind TEXT NOT NULL DEFAULT 'file',
+		  name TEXT,
+		  app_bundle_id TEXT,
+		  app_name TEXT,
+		  collection_ids TEXT NOT NULL DEFAULT '[]'
 		);
 		CREATE INDEX IF NOT EXISTS clips_created_at_idx ON clips(created_at DESC);
+		CREATE TABLE IF NOT EXISTS collections (
+		  id TEXT PRIMARY KEY,
+		  name TEXT NOT NULL,
+		  created_at REAL NOT NULL
+		);
 		"""
 		sqlite3_exec(db, sql, nil, nil, nil)
 	}
@@ -473,15 +693,21 @@ actor SQLiteClipStore: ClipStore {
 			return
 		}
 		defer { sqlite3_finalize(statement) }
-		var hasKind = false
+		var columns = Set<String>()
 		while sqlite3_step(statement) == SQLITE_ROW {
-			if let name = sqlite3_column_text(statement, 1), String(cString: name) == "kind" {
-				hasKind = true
+			if let name = sqlite3_column_text(statement, 1) {
+				columns.insert(String(cString: name))
 			}
 		}
-		if !hasKind {
-			sqlite3_exec(
-				db, "ALTER TABLE clips ADD COLUMN kind TEXT NOT NULL DEFAULT 'file'", nil, nil, nil)
+		let migrations = [
+			("kind", "ALTER TABLE clips ADD COLUMN kind TEXT NOT NULL DEFAULT 'file'"),
+			("name", "ALTER TABLE clips ADD COLUMN name TEXT"),
+			("app_bundle_id", "ALTER TABLE clips ADD COLUMN app_bundle_id TEXT"),
+			("app_name", "ALTER TABLE clips ADD COLUMN app_name TEXT"),
+			("collection_ids", "ALTER TABLE clips ADD COLUMN collection_ids TEXT NOT NULL DEFAULT '[]'"),
+		]
+		for (column, sql) in migrations where !columns.contains(column) {
+			sqlite3_exec(db, sql, nil, nil, nil)
 		}
 	}
 
@@ -495,4 +721,16 @@ actor SQLiteClipStore: ClipStore {
 			sqlite3_bind_text(statement, index, ptr, -1, sqliteTransient)
 		}
 	}
+
+	private func bindOptionalText(_ statement: OpaquePointer?, _ index: Int32, _ value: String?) {
+		if let value {
+			bindText(statement, index, value)
+		} else {
+			sqlite3_bind_null(statement, index)
+		}
+	}
+}
+
+private extension String {
+	var nonEmpty: String? { isEmpty ? nil : self }
 }
