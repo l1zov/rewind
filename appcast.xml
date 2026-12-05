@@ -3,6 +3,15 @@
     <channel>
         <title>Rewind</title>
         <item>
+            <title>1.2.0-beta.1</title>
+            <pubDate>Sat, 05 Dec 2026 07:59:49 +0000</pubDate>
+            <sparkle:channel>beta</sparkle:channel>
+            <sparkle:version>1.2.0-beta.1</sparkle:version>
+            <sparkle:shortVersionString>1.2.0-beta.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/l1zov/rewind/releases/download/v1.2.0-beta.1/Rewind-v1.2.0-beta.1.dmg" length="14768102" type="application/octet-stream" sparkle:edSignature="XBzjbvIntddJIahT6iaxZi/CWiIYE7nrCBv8QV13SSyCUXpIJtW/hi3CR7eH0BJaeTaBpgkP6sq3uQQpbJuyDg=="/>
+        </item>
+        <item>
             <title>1.1.0</title>
             <pubDate>Sat, 28 Nov 2026 18:47:31 +0000</pubDate>
             <sparkle:version>1.1.0</sparkle:version>
