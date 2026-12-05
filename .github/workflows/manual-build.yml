@@ -10,6 +10,10 @@ on:
         description: "Semantic version, e.g. 1.2.3 or v1.2.3"
         required: true
         type: string
+      empty_changelog:
+        description: "Leave GitHub release notes blank and post only a title and link to Discord"
+        type: boolean
+        default: false
 
 jobs:
   build:
@@ -133,6 +137,7 @@ jobs:
 
       - name: Generate Changelog
         id: changelog
+        if: ${{ !inputs.empty_changelog }}
         env:
           VERSION: ${{ steps.version_meta.outputs.version }}
         run: |
@@ -172,18 +177,22 @@ jobs:
           overwrite_files: true
           fail_on_unmatched_files: true
 
-      - name: Post Changelog to Discord
+      - name: Post Release to Discord
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EMPTY_CHANGELOG: ${{ inputs.empty_changelog }}
         run: |
           if [ -z "${DISCORD_WEBHOOK}" ]; then
             echo "missing DISCORD_WEBHOOK secret"
             exit 0
           fi
           
-          # Fetch the generated release notes using the GitHub CLI
-          RELEASE_BODY=$(gh release view "${{ steps.version_meta.outputs.release_tag }}" --json body -q .body)
+          RELEASE_BODY=""
+          if [ "${EMPTY_CHANGELOG}" != "true" ]; then
+            # Fetch the generated release notes using the GitHub CLI
+            RELEASE_BODY=$(gh release view "${{ steps.version_meta.outputs.release_tag }}" --json body -q .body)
+          fi
           
           # Construct a Discord embed payload
           # Truncate the body to Discord's 4096 character limit for embed descriptions just in case
@@ -196,6 +205,6 @@ jobs:
             --arg title "Rewind ${{ steps.version_meta.outputs.release_tag }} Released!" \
             --arg desc "$TRUNCATED_BODY" \
             --arg url "https://github.com/${{ github.repository }}/releases/tag/${{ steps.version_meta.outputs.release_tag }}" \
-            '{embeds: [{title: $title, description: $desc, url: $url, color: 5814783}]}')
+            '{embeds: [{title: $title, url: $url, color: 5814783} + (if $desc == "" then {} else {description: $desc} end)]}')
             
           curl -s -X POST -H "Content-Type: application/json" -d "$JSON_PAYLOAD" "${DISCORD_WEBHOOK}"
