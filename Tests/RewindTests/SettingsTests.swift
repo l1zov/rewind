@@ -26,6 +26,7 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.saveFeedbackSound], .default)
 		XCTAssertEqual(Defaults[.hotkey], .default)
 		XCTAssertNil(Defaults[.outputDirectoryPath])
+		XCTAssertEqual(Defaults[.enabledUploadProviderIDs], [ClipUploadProvider.pomfID])
 	}
 
 	func testSettingsLiveInTheirOwnSuite() {
@@ -73,6 +74,11 @@ final class SettingsTests: XCTestCase {
 		XCTAssertEqual(Defaults[.replayDuration], 30)
 		XCTAssertEqual(Defaults[.frameRate], .default)
 		XCTAssertTrue(Defaults[.discordRPCEnabled])
+		XCTAssertEqual(Defaults[.enabledUploadProviderIDs], [ClipUploadProvider.pomfID])
+	}
+
+	func testAllUploadProvidersCanBeDisabled() {
+		Defaults[.enabledUploadProviderIDs] = []
 		XCTAssertEqual(Defaults[.enabledUploadProviderIDs], [])
 	}
 

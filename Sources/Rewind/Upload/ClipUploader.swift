@@ -105,6 +105,12 @@ final class ClipUploader: @unchecked Sendable {
 		else {
 			throw ClipUploadError.badLink(String(trimmed.prefix(140)))
 		}
+		// Pomf serves the same file on both domains. Share the shorter public URL.
+		if provider.id == ClipUploadProvider.pomfID, url.host?.lowercased() == provider.endpoint.host,
+		   var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+			parts.host = provider.homepage.host
+			return parts.url ?? url
+		}
 		return url
 	}
 

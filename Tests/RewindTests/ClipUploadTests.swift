@@ -25,11 +25,11 @@ final class ClipUploadTests: XCTestCase {
 	}
 
 	func testEnabledProvidersIgnoreRemovedIDsAndUseCatalogOrder() {
-		let removedIDs = ["snipp", "tempsh", "litterbox", "quax", "kappa"]
-		let storedIDs = ["uguu", "x0at", "catbox"] + removedIDs
+		let removedIDs = ["snipp", "tempsh", "litterbox", "quax", "kappa", "uguu", "x0at"]
+		let storedIDs = ["catbox", "pomf"] + removedIDs
 		XCTAssertEqual(
 			ClipUploadProvider.enabled(ids: storedIDs).map(\.id),
-			["catbox", "x0at", "uguu"]
+			["pomf", "catbox"]
 		)
 		for id in removedIDs {
 			XCTAssertNil(ClipUploadProvider.provider(id: id), "\(id) is still in the catalog")
@@ -56,14 +56,23 @@ final class ClipUploadTests: XCTestCase {
 		XCTAssertEqual(link.absoluteString, "https://files.catbox.moe/abc123.mp4")
 	}
 
-	func testNestedJSONResponseUnescapesSlashes() throws {
-		// uguu.se answers in this shape, with escaped slashes.
-		let data = Data(#"{"success":true,"files":[{"url":"https:\/\/d.uguu.se\/abc.mp4"}]}"#.utf8)
-		let parser = ClipUploadProvider.ResponseParser.json(
-			path: [.key("files"), .index(0), .key("url")]
-		)
-		let link = try ClipUploader.parseLink(from: data, provider: provider(parser: parser))
-		XCTAssertEqual(link.absoluteString, "https://d.uguu.se/abc.mp4")
+	func testPomfUploadAndShareURL() throws {
+		let pomf = try XCTUnwrap(ClipUploadProvider.provider(id: "pomf"))
+		XCTAssertEqual(pomf.endpoint.absoluteString, "https://pomf2.lain.la/upload.php")
+		XCTAssertEqual(pomf.fileFieldName, "files[]")
+		XCTAssertEqual(pomf.maxFileSizeBytes, 1_073_741_824)
+		let data = Data(#"{"success":true,"files":[{"url":"https:\/\/pomf2.lain.la\/f\/abc.mp4?v=2"}]}"#.utf8)
+		let link = try ClipUploader.parseLink(from: data, provider: pomf)
+		XCTAssertEqual(link.absoluteString, "https://pomf.lain.la/f/abc.mp4?v=2")
+	}
+
+	func testPomfLeavesOtherHostsUnchanged() throws {
+		let pomf = try XCTUnwrap(ClipUploadProvider.provider(id: "pomf"))
+		for host in ["pomf.lain.la", "cdn.example.com"] {
+			let url = "https://\(host)/f/abc.mp4"
+			let data = Data(#"{"files":[{"url":"\#(url)"}]}"#.utf8)
+			XCTAssertEqual(try ClipUploader.parseLink(from: data, provider: pomf).absoluteString, url)
+		}
 	}
 
 	func testTopLevelJSONKeyResponse() throws {

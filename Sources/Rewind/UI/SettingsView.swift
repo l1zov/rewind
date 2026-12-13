@@ -556,7 +556,7 @@ private struct IntegrationsSettingsPane: View {
 			} header: {
 				Text("Upload Providers")
 			} footer: {
-				Text("By enabling a provider, you agree to their respective Terms of Service and Privacy Policy.")
+				Text("Enabling a provider adds it to the upload options. Clips are never uploaded automatically. The provider’s terms and privacy policy apply.")
 			}
 			.disabled(settingsLocked)
 		}

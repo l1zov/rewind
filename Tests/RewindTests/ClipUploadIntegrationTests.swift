@@ -6,8 +6,7 @@ import XCTest
 ///
 ///     REWIND_UPLOAD_INTEGRATION=1 swift test --filter ClipUploadIntegrationTests
 ///
-/// Run this when someone reports that a provider stopped working — these hosts do
-/// disappear (Pomf and oshi.at both went away, Pixeldrain dropped anonymous uploads).
+/// Run this when someone reports that a provider stopped working.
 final class ClipUploadIntegrationTests: XCTestCase {
 	private var isEnabled: Bool {
 		ProcessInfo.processInfo.environment["REWIND_UPLOAD_INTEGRATION"] == "1"

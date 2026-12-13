@@ -77,7 +77,7 @@ extension Defaults.Keys {
 	static let shareRobloxExperienceEnabled = Key<Bool>("shareRobloxExperienceEnabled", default: true, suite: AppSettings.store)
 	/// IDs from `ClipUploadProvider.providers`, in the order the user enabled them.
 	// unknown ids are kept so a downgrade then upgrade doesn't switch a host back off
-	static let enabledUploadProviderIDs = Key<[String]>("enabledUploadProviderIDs", default: [], suite: AppSettings.store)
+	static let enabledUploadProviderIDs = Key<[String]>("enabledUploadProviderIDs", default: [ClipUploadProvider.pomfID], suite: AppSettings.store)
 }
 
 enum LibrarySort: String, Hashable, Identifiable, CaseIterable {

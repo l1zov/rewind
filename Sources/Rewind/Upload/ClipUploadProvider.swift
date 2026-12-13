@@ -58,41 +58,34 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 }
 
 extension ClipUploadProvider {
+	static let pomfID = "pomf"
+
 	/// The two hosts that predate the provider list; legacy settings migrate onto these.
 	static let catboxID = "catbox"
 	static let litterboxID = "litterbox"
 
-	/// Ordered longest-lived first, so the most useful choice sits at the top of the menu.
+	/// Share menu order, with Pomf first when enabled.
 	static let providers: [ClipUploadProvider] = [
+		ClipUploadProvider(
+			id: pomfID,
+			displayName: "Pomf.lain.la",
+			summary: "Public, permanent hosting for clips up to 1 GiB.",
+			homepage: URL(string: "https://pomf.lain.la")!,
+			endpoint: URL(string: "https://pomf2.lain.la/upload.php")!,
+			fileFieldName: "files[]",
+			parser: .json(path: [.key("files"), .index(0), .key("url")]),
+			maxFileSizeBytes: 1_024 * 1_024 * 1_024
+		),
 		ClipUploadProvider(
 			id: catboxID,
 			displayName: "Catbox.moe",
-			summary: "Permanent hosting, up to 200 MB. Links play inline in Discord.",
+			summary: "Permanent hosting, up to 200 MB.",
 			homepage: URL(string: "https://catbox.moe")!,
 			endpoint: URL(string: "https://catbox.moe/user/api.php")!,
 			fileFieldName: "fileToUpload",
 			staticFields: ["reqtype": "fileupload"],
 			parser: .plainText,
 			maxFileSizeBytes: 200 * 1_000_000
-		),
-		ClipUploadProvider(
-			id: "x0at",
-			displayName: "x0.at",
-			summary: "Temporary hosting; smaller clips are kept longer.",
-			homepage: URL(string: "https://x0.at")!,
-			endpoint: URL(string: "https://x0.at")!,
-			fileFieldName: "file",
-			parser: .plainText
-		),
-		ClipUploadProvider(
-			id: "uguu",
-			displayName: "uguu.se",
-			summary: "Deleted after 3 hours, up to 128 MB.",
-			homepage: URL(string: "https://uguu.se")!,
-			endpoint: URL(string: "https://uguu.se/upload")!,
-			fileFieldName: "files[]",
-			parser: .json(path: [.key("files"), .index(0), .key("url")]),
-			maxFileSizeBytes: 128 * 1_024 * 1_024
 		),
 	]
 
