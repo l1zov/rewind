@@ -15,6 +15,8 @@ on:
         type: boolean
         default: false
 
+concurrency: rewind-release
+
 jobs:
   build:
     name: Build
@@ -52,6 +54,8 @@ jobs:
             IS_PRERELEASE="false"
           fi
 
+          # Keep the counter above legacy dotted versions across both channels.
+          echo "REWIND_BUILD_NUMBER=$((1000 + GITHUB_RUN_NUMBER))" >> "${GITHUB_ENV}"
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "release_tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "is_prerelease=${IS_PRERELEASE}" >> "${GITHUB_OUTPUT}"
@@ -76,10 +80,9 @@ jobs:
             exit 1
           fi
 
-          # Seed the existing feed so generate_appcast keeps the other channel's
-          # items (a beta release preserves the stable item, and vice versa).
-          curl -fsSL "https://l1zov.github.io/rewind/appcast.xml" -o dist/appcast.xml \
-            || echo "No existing appcast found; generating a fresh feed."
+          # Use the published branch directly so a cached feed cannot drop a release.
+          git show origin/gh-pages:appcast.xml > "$RUNNER_TEMP/previous.xml"
+          cp "$RUNNER_TEMP/previous.xml" dist/appcast.xml
 
           # Write clean private key to temporary file
           KEY_FILE="$(mktemp)"
@@ -98,31 +101,10 @@ jobs:
           mv ./*.zip dist/
           mv ./*-installer.dmg dist/
 
-          # Strict check: ensure the new release is properly signed
-          if ! grep -q 'sparkle:edSignature' dist/appcast.xml; then
-            echo "Error: appcast.xml was generated without sparkle:edSignature!" >&2
-            exit 1
-          fi
-
-      - name: Deploy Appcast to GitHub Pages
+      - name: Verify Sparkle update
         run: |
-          git clone --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" pages_repo || {
-            echo "gh-pages branch does not exist, creating it..."
-            git init pages_repo
-            cd pages_repo
-            git checkout -b gh-pages
-            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
-            cd ..
-          }
-          
-          cp dist/appcast.xml pages_repo/
-          
-          cd pages_repo
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add appcast.xml
-          git commit -m "chore: update appcast.xml for ${{ steps.version_meta.outputs.release_tag }}" || exit 0
-          git push origin gh-pages
+          swift -F "$PWD/dist/Rewind.app/Contents/Frameworks" scripts/verify-appcast.swift \
+            "$RUNNER_TEMP/previous.xml" dist/appcast.xml "${{ steps.version_meta.outputs.version }}" "$REWIND_BUILD_NUMBER"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -176,6 +158,26 @@ jobs:
             dist/*.zip
           overwrite_files: true
           fail_on_unmatched_files: true
+
+      - name: Deploy Appcast to GitHub Pages
+        run: |
+          git clone --branch gh-pages "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" pages_repo || {
+            echo "gh-pages branch does not exist, creating it..."
+            git init pages_repo
+            cd pages_repo
+            git checkout -b gh-pages
+            git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+            cd ..
+          }
+
+          cp dist/appcast.xml pages_repo/
+
+          cd pages_repo
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add appcast.xml
+          git commit -m "chore: update appcast.xml for ${{ steps.version_meta.outputs.release_tag }}"
+          git push origin gh-pages
 
       - name: Post Release to Discord
         env:

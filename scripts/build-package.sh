@@ -65,6 +65,13 @@ then
 fi
 
 
+# Sparkle ignores hyphenated suffixes when comparing CFBundleVersion.
+BUILD_NUMBER="${REWIND_BUILD_NUMBER:-${VERSION%%-*}}"
+if [[ ! "${BUILD_NUMBER}" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+  echo "Invalid build number: ${BUILD_NUMBER}" >&2
+  exit 1
+fi
+
 VERSION_TAG="v${VERSION}"
 DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION_TAG}.dmg"
 INSTALLER_DMG_PATH="${DIST_DIR}/${APP_NAME}-${VERSION_TAG}-installer.dmg"
@@ -197,7 +204,7 @@ cat > "${CONTENTS_DIR}/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>${VERSION}</string>
+  <string>${BUILD_NUMBER}</string>
   <key>DTCompiler</key>
   <string>com.apple.compilers.llvm.clang.1_0</string>
   <key>DTPlatformBuild</key>
@@ -302,7 +309,7 @@ cat > "${INSTALLER_CONTENTS}/Info.plist" <<EOF
   <key>CFBundleShortVersionString</key>
   <string>${VERSION}</string>
   <key>CFBundleVersion</key>
-  <string>${VERSION}</string>
+  <string>${BUILD_NUMBER}</string>
   <key>LSMinimumSystemVersion</key>
   <string>14.0</string>
   <key>CFBundleIconFile</key>
