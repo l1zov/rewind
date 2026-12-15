@@ -526,6 +526,8 @@ private struct WindowAccessor: NSViewRepresentable {
 private struct IntegrationsSettingsPane: View {
 	let settingsLocked: Bool
 	@Default(.enabledUploadProviderIDs) private var enabledUploadProviderIDs
+	@State private var snippKeySaved = false
+	@State private var showingSnippSetup = false
 	@Default(.discordRPCEnabled) var discordRPCEnabled
 	@Default(.shareGamePresenceEnabled) var shareGamePresenceEnabled
 	@Default(.shareRobloxExperienceEnabled) var shareRobloxExperienceEnabled
@@ -553,6 +555,17 @@ private struct IntegrationsSettingsPane: View {
 						HelpLabel(provider.displayName, help: provider.summary)
 					}
 				}
+
+				if snippKeySaved || enabledUploadProviderIDs.contains(ClipUploadProvider.snipp.id) {
+					LabeledContent("Snipp API key") {
+						HStack(spacing: 8) {
+							Text(snippKeySaved ? "Saved in Keychain" : "Key required")
+								.foregroundStyle(.secondary)
+							Button(snippKeySaved ? "Manage..." : "Set Up...") { showingSnippSetup = true }
+								.controlSize(.small)
+						}
+					}
+				}
 			} header: {
 				Text("Upload Providers")
 			} footer: {
@@ -561,16 +574,32 @@ private struct IntegrationsSettingsPane: View {
 			.disabled(settingsLocked)
 		}
 		.formStyle(.grouped)
+		.task { snippKeySaved = await SnippAPIKey.isSaved() }
+		.sheet(isPresented: $showingSnippSetup) {
+			SnippSetupSheet(keySaved: snippKeySaved) { saved in
+				guard saved != snippKeySaved else { return }
+				snippKeySaved = saved
+				setUploadProvider(.snipp, enabled: saved)
+			}
+		}
 	}
 
 	private func uploadProviderBinding(for provider: ClipUploadProvider) -> Binding<Bool> {
 		Binding(
 			get: { enabledUploadProviderIDs.contains(provider.id) },
 			set: { enabled in
-				enabledUploadProviderIDs.removeAll { $0 == provider.id }
-				if enabled { enabledUploadProviderIDs.append(provider.id) }
+				if provider == .snipp, enabled, !snippKeySaved {
+					showingSnippSetup = true
+				} else {
+					setUploadProvider(provider, enabled: enabled)
+				}
 			}
 		)
+	}
+
+	private func setUploadProvider(_ provider: ClipUploadProvider, enabled: Bool) {
+		enabledUploadProviderIDs.removeAll { $0 == provider.id }
+		if enabled { enabledUploadProviderIDs.append(provider.id) }
 	}
 }
 

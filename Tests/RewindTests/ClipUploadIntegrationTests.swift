@@ -19,14 +19,28 @@ final class ClipUploadIntegrationTests: XCTestCase {
 		return url
 	}
 
-	func testEveryProviderReturnsAUsableLink() async throws {
+	func testSnippReturnsAShareLink() async throws {
+		try XCTSkipUnless(isEnabled, "Set REWIND_UPLOAD_INTEGRATION=1 to run live upload checks")
+		guard let key = ProcessInfo.processInfo.environment["REWIND_SNIPP_API_KEY"], !key.isEmpty else {
+			throw XCTSkip("Set REWIND_SNIPP_API_KEY to upload a sample to Snipp")
+		}
+		let clipURL = FileManager.default.temporaryDirectory
+			.appendingPathComponent("rewind-integration-\(UUID().uuidString).mov")
+		defer { try? FileManager.default.removeItem(at: clipURL) }
+		_ = try await TestMedia.writeSegment(to: clipURL, includeAudio: false)
+		let uploader = ClipUploader(snippKey: { key })
+		let link = try await uploader.upload(clipAt: clipURL, provider: .snipp)
+		XCTAssertEqual(link.scheme, "https")
+	}
+
+	func testAnonymousProvidersReturnUsableLinks() async throws {
 		try XCTSkipUnless(isEnabled, "Set REWIND_UPLOAD_INTEGRATION=1 to run live upload checks")
 
 		let clipURL = try makeSampleClip()
 		defer { try? FileManager.default.removeItem(at: clipURL) }
 
 		var failures: [String] = []
-		for provider in ClipUploadProvider.providers {
+		for provider in ClipUploadProvider.providers where provider != .snipp {
 			do {
 				let link = try await ClipUploader.shared.upload(clipAt: clipURL, provider: provider)
 				XCTAssertEqual(link.scheme, "https", "\(provider.id) returned a non-https link")

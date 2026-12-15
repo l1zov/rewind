@@ -25,14 +25,101 @@ final class ClipUploadTests: XCTestCase {
 	}
 
 	func testEnabledProvidersIgnoreRemovedIDsAndUseCatalogOrder() {
-		let removedIDs = ["snipp", "tempsh", "litterbox", "quax", "kappa", "uguu", "x0at"]
-		let storedIDs = ["catbox", "pomf"] + removedIDs
+		let removedIDs = ["tempsh", "litterbox", "quax", "kappa", "uguu", "x0at"]
+		let storedIDs = ["snipp", "catbox", "pomf"] + removedIDs
 		XCTAssertEqual(
 			ClipUploadProvider.enabled(ids: storedIDs).map(\.id),
-			["pomf", "catbox"]
+			["pomf", "catbox", "snipp"]
 		)
 		for id in removedIDs {
 			XCTAssertNil(ClipUploadProvider.provider(id: id), "\(id) is still in the catalog")
+		}
+	}
+
+	func testSnippRequestsAnUnlistedClipAndReturnsTheSharePage() async throws {
+		let snipp = try XCTUnwrap(ClipUploadProvider.provider(id: "snipp"))
+		XCTAssertEqual(snipp.fileFieldName, "file")
+		XCTAssertNil(snipp.maxFileSizeBytes)
+		let url = try await mockUpload(provider: snipp, key: "test-key")
+		XCTAssertEqual(url.absoluteString, "https://snipp.gg/p/abc")
+	}
+
+	func testSnippKeyIsNotSentToOtherProviders() async throws {
+		let catbox = try XCTUnwrap(ClipUploadProvider.provider(id: "catbox"))
+		let url = try await mockUpload(provider: catbox, key: "test-key")
+		XCTAssertEqual(url.absoluteString, "https://files.catbox.moe/abc.mp4")
+	}
+
+	func testSnippErrors() async throws {
+		for (key, expected) in [
+			("", ClipUploadError.snippKeyRequired),
+			("bad\r\nheader", .snippKeyRequired),
+			("revoked", .snippKeyRejected),
+			("over-limit", .server(status: 413, body: "File too large.")),
+		] {
+			do {
+				_ = try await mockUpload(provider: .snipp, key: key)
+				XCTFail("Expected upload to fail")
+			} catch {
+				XCTAssertEqual(error as? ClipUploadError, expected)
+			}
+		}
+	}
+
+	private func mockUpload(provider: ClipUploadProvider, key: String) async throws -> URL {
+		let configuration = URLSessionConfiguration.ephemeral
+		configuration.protocolClasses = [UploadStub.self]
+		let session = URLSession(configuration: configuration)
+		defer { session.invalidateAndCancel() }
+		let uploader = ClipUploader(session: session, snippKey: { key })
+		let clip = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID()).mp4")
+		try Data([1, 2, 3]).write(to: clip)
+		defer { try? FileManager.default.removeItem(at: clip) }
+		return try await uploader.upload(clipAt: clip, provider: provider)
+	}
+
+	private final class UploadStub: URLProtocol, @unchecked Sendable {
+		override class func canInit(with _: URLRequest) -> Bool {
+			true
+		}
+
+		override class func canonicalRequest(for request: URLRequest) -> URLRequest {
+			request
+		}
+
+		override func stopLoading() {}
+
+		override func startLoading() {
+			let key = request.value(forHTTPHeaderField: "api-key")
+			let privacy = request.value(forHTTPHeaderField: "post-privacy")
+			let status: Int
+			let body: String
+			if request.url?.host == "catbox.moe" {
+				XCTAssertNil(key)
+				XCTAssertNil(privacy)
+				status = 200
+				body = "https://files.catbox.moe/abc.mp4"
+			} else {
+				XCTAssertEqual(request.url?.absoluteString, "https://api.snipp.gg/upload")
+				XCTAssertEqual(request.httpMethod, "POST")
+				XCTAssertEqual(privacy, "unlisted")
+				switch key {
+				case "revoked":
+					status = 401
+					body = #"{"error":{"message":"Invalid key."}}"#
+				case "over-limit":
+					status = 413
+					body = #"{"error":{"type":"file_too_large","message":"File too large."}}"#
+				default:
+					XCTAssertEqual(key, "test-key")
+					status = 201
+					body = #"{"url":"https://i.snipp.gg/clip.mp4","post":{"url":"https://snipp.gg/p/abc"}}"#
+				}
+			}
+			let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+			client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+			client?.urlProtocol(self, didLoad: Data(body.utf8))
+			client?.urlProtocolDidFinishLoading(self)
 		}
 	}
 

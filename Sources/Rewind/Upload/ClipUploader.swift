@@ -1,6 +1,8 @@
 import Foundation
 
 enum ClipUploadError: LocalizedError, Equatable {
+	case snippKeyRequired
+	case snippKeyRejected
 	case clipUnreadable
 	case clipTooLarge(limit: Int64, actual: Int64)
 	case server(status: Int, body: String)
@@ -9,6 +11,10 @@ enum ClipUploadError: LocalizedError, Equatable {
 
 	var errorDescription: String? {
 		switch self {
+		case .snippKeyRequired:
+			return "Set up your Snipp API key in Settings → Integrations."
+		case .snippKeyRejected:
+			return "Snipp rejected your API key. Replace it in Settings → Integrations."
 		case .clipUnreadable:
 			return "The clip file couldn't be read."
 		case let .clipTooLarge(limit, actual):
@@ -39,10 +45,16 @@ final class ClipUploader: @unchecked Sendable {
 
 	private let session: URLSession
 	private let chunkSize: Int
+	private let snippKey: @Sendable () throws -> String
 
-	init(session: URLSession = .shared, chunkSize: Int = 1 << 20) {
+	init(
+		session: URLSession = .shared,
+		chunkSize: Int = 1 << 20,
+		snippKey: @escaping @Sendable () throws -> String = SnippAPIKey.load
+	) {
 		self.session = session
 		self.chunkSize = chunkSize
+		self.snippKey = snippKey
 	}
 
 	/// Uploads `clipURL` and returns the link the host handed back.
@@ -58,6 +70,14 @@ final class ClipUploader: @unchecked Sendable {
 			throw ClipUploadError.clipTooLarge(limit: limit, actual: size)
 		}
 
+		var request = URLRequest(url: provider.endpoint)
+		if provider == .snipp {
+			let key = try snippKey()
+			guard SnippAPIKey.isValid(key) else { throw ClipUploadError.snippKeyRequired }
+			request.setValue(key, forHTTPHeaderField: "api-key")
+			request.setValue("unlisted", forHTTPHeaderField: "post-privacy")
+		}
+
 		let boundary = "RewindBoundary-\(UUID().uuidString)"
 		let bodyURL = try writeMultipartBody(
 			clipURL: clipURL,
@@ -66,7 +86,6 @@ final class ClipUploader: @unchecked Sendable {
 		)
 		defer { try? FileManager.default.removeItem(at: bodyURL) }
 
-		var request = URLRequest(url: provider.endpoint)
 		request.httpMethod = "POST"
 		request.setValue(
 			"multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type"
@@ -77,6 +96,11 @@ final class ClipUploader: @unchecked Sendable {
 
 		let (data, status) = try await send(request, bodyURL: bodyURL, onProgress: onProgress)
 		guard (200 ..< 300).contains(status) else {
+			if provider == .snipp {
+				if status == 401 { throw ClipUploadError.snippKeyRejected }
+				let message = Self.jsonString(at: [.key("error"), .key("message")], in: data)
+				throw ClipUploadError.server(status: status, body: message ?? "")
+			}
 			throw ClipUploadError.server(status: status, body: String(decoding: data, as: UTF8.self))
 		}
 		return try Self.parseLink(from: data, provider: provider)
@@ -232,6 +256,9 @@ final class ClipUploader: @unchecked Sendable {
 					let status = (response as? HTTPURLResponse)?.statusCode ?? 0
 					continuation.resume(returning: (data ?? Data(), status))
 				}
+				if request.value(forHTTPHeaderField: "api-key") != nil {
+					task.delegate = RejectUploadRedirects.shared
+				}
 				let observation = task.progress.observe(\.fractionCompleted) { progress, _ in
 					onProgress(progress.fractionCompleted)
 				}
@@ -240,6 +267,17 @@ final class ClipUploader: @unchecked Sendable {
 		} onCancel: {
 			handle.cancel()
 		}
+	}
+}
+
+private final class RejectUploadRedirects: NSObject, URLSessionTaskDelegate {
+	static let shared = RejectUploadRedirects()
+
+	func urlSession(
+		_: URLSession, task _: URLSessionTask,
+		willPerformHTTPRedirection _: HTTPURLResponse, newRequest _: URLRequest
+	) async -> URLRequest? {
+		nil
 	}
 }
 

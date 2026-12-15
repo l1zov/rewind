@@ -1,10 +1,5 @@
 import Foundation
 
-/// A file host that accepts an anonymous multipart POST — no account, no API key —
-/// and answers with a link to the uploaded clip.
-///
-/// Every host below was checked against its live endpoint before being added, so
-/// adding another one is normally just one more entry in `providers`.
 struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 	/// Where the clip link sits in a successful response body.
 	enum ResponseParser: Hashable, Sendable {
@@ -59,6 +54,15 @@ struct ClipUploadProvider: Hashable, Identifiable, Sendable {
 
 extension ClipUploadProvider {
 	static let pomfID = "pomf"
+	static let snipp = ClipUploadProvider(
+		id: "snipp",
+		displayName: "Snipp.gg",
+		summary: "Share unlisted clips with your Snipp API key. The free plan allows up to 50 MB per clip.",
+		homepage: URL(string: "https://snipp.gg")!,
+		endpoint: URL(string: "https://api.snipp.gg/upload")!,
+		fileFieldName: "file",
+		parser: .json(path: [.key("post"), .key("url")])
+	)
 
 	/// The two hosts that predate the provider list; legacy settings migrate onto these.
 	static let catboxID = "catbox"
@@ -87,6 +91,7 @@ extension ClipUploadProvider {
 			parser: .plainText,
 			maxFileSizeBytes: 200 * 1_000_000
 		),
+		snipp,
 	]
 
 	static func provider(id: String) -> ClipUploadProvider? {
